@@ -1,0 +1,265 @@
+import {
+  GRAPHICS_PRESETS,
+  createDefaultFullSettings,
+  sanitizeFullSettings,
+  type AdvancedGraphicsSettings,
+  type FullGameSettings,
+  type GraphicsPresetMode,
+  type ResolvedGraphicsTier,
+  type SyncedUserSettings,
+  type WeaponLoadout
+} from '@operation-strike/shared';
+
+const SETTINGS_KEY = 'opstrike_settings_v2';
+const LEGACY_SETTINGS_KEY = 'opstrike_settings_v1';
+const PROFILE_LOCAL_KEY = 'opstrike_local_profile_v1';
+
+export interface LocalPlayerPrefs {
+  callsign: string;
+  selectedCharacterId: string;
+  loadout: WeaponLoadout;
+  token: string | null;
+}
+
+export const DEFAULT_PREFS: LocalPlayerPrefs = {
+  callsign: 'Operator-' + Math.floor(100 + Math.random() * 900),
+  selectedCharacterId: 'vanguard',
+  loadout: {
+    primary: 'assault_rifle',
+    secondary: 'pistol',
+    tacticalSlot: 'smg'
+  },
+  token: null
+};
+
+export class SettingsStore {
+  settings: FullGameSettings;
+  prefs: LocalPlayerPrefs;
+  recommendedTier: ResolvedGraphicsTier = 'medium';
+  private listeners: Array<() => void> = [];
+  private hasStoredSettings = false;
+
+  constructor(recommendedTier: ResolvedGraphicsTier = 'medium') {
+    this.recommendedTier = recommendedTier;
+    this.settings = this.loadSettings(recommendedTier);
+    this.prefs = this.loadPrefs();
+  }
+
+  private loadSettings(recommendedTier: ResolvedGraphicsTier): FullGameSettings {
+    try {
+      const rawV2 = localStorage.getItem(SETTINGS_KEY);
+      if (rawV2) {
+        this.hasStoredSettings = true;
+        return sanitizeFullSettings(JSON.parse(rawV2), recommendedTier);
+      }
+      const rawV1 = localStorage.getItem(LEGACY_SETTINGS_KEY);
+      if (rawV1) {
+        this.hasStoredSettings = true;
+        const parsed = JSON.parse(rawV1);
+        return sanitizeFullSettings(
+          {
+            ...parsed,
+            graphicsPreset: 'auto',
+            graphicsQuality: recommendedTier
+          },
+          recommendedTier
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return createDefaultFullSettings(recommendedTier);
+  }
+
+  /** Called once WebGL capability detection finishes; applies Auto recommendation without overriding manual choices. */
+  applyDetectedRecommendation(recommendedTier: ResolvedGraphicsTier): void {
+    this.recommendedTier = recommendedTier;
+    if (this.settings.graphicsPreset === 'auto') {
+      const next = sanitizeFullSettings(
+        {
+          ...this.settings,
+          graphicsPreset: 'auto',
+          graphicsQuality: recommendedTier,
+          advancedGraphics: this.hasStoredSettings
+            ? this.settings.advancedGraphics
+            : { ...GRAPHICS_PRESETS[recommendedTier] }
+        },
+        recommendedTier
+      );
+      this.settings = next;
+      this.saveSettings();
+      this.notify();
+    }
+  }
+
+  private loadPrefs(): LocalPlayerPrefs {
+    try {
+      const raw = localStorage.getItem(PROFILE_LOCAL_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          ...DEFAULT_PREFS,
+          ...parsed,
+          loadout: { ...DEFAULT_PREFS.loadout, ...(parsed.loadout || {}) }
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_PREFS, loadout: { ...DEFAULT_PREFS.loadout } };
+  }
+
+  setGraphicsPreset(preset: GraphicsPresetMode): void {
+    const resolved: ResolvedGraphicsTier = preset === 'auto' ? this.recommendedTier : preset;
+    this.settings = sanitizeFullSettings(
+      {
+        ...this.settings,
+        graphicsPreset: preset,
+        graphicsQuality: resolved,
+        advancedGraphics: { ...GRAPHICS_PRESETS[resolved] }
+      },
+      this.recommendedTier
+    );
+    this.saveSettings();
+    this.notify();
+  }
+
+  updateAdvancedGraphics(
+    adv: Partial<AdvancedGraphicsSettings>,
+    nextTier?: ResolvedGraphicsTier
+  ): void {
+    this.settings = sanitizeFullSettings(
+      {
+        ...this.settings,
+        graphicsQuality: nextTier ?? this.settings.graphicsQuality,
+        advancedGraphics: {
+          ...this.settings.advancedGraphics,
+          ...adv
+        }
+      },
+      this.recommendedTier
+    );
+    this.saveSettings();
+    this.notify();
+  }
+
+  updateSettings(partial: Partial<FullGameSettings>): void {
+    this.settings = sanitizeFullSettings(
+      {
+        ...this.settings,
+        ...partial,
+        advancedGraphics: partial.advancedGraphics
+          ? { ...this.settings.advancedGraphics, ...partial.advancedGraphics }
+          : this.settings.advancedGraphics,
+        keyBindings: partial.keyBindings
+          ? { ...this.settings.keyBindings, ...partial.keyBindings }
+          : this.settings.keyBindings,
+        aimCamera: partial.aimCamera
+          ? {
+              ...this.settings.aimCamera,
+              ...partial.aimCamera,
+              mouse: { ...this.settings.aimCamera.mouse, ...(partial.aimCamera.mouse || {}) },
+              touch: { ...this.settings.aimCamera.touch, ...(partial.aimCamera.touch || {}) },
+              gamepad: { ...this.settings.aimCamera.gamepad, ...(partial.aimCamera.gamepad || {}) }
+            }
+          : this.settings.aimCamera,
+        movement: partial.movement
+          ? { ...this.settings.movement, ...partial.movement }
+          : this.settings.movement,
+        mobileHud: partial.mobileHud
+          ? {
+              ...this.settings.mobileHud,
+              ...partial.mobileHud,
+              controls: partial.mobileHud.controls
+                ? { ...this.settings.mobileHud.controls, ...partial.mobileHud.controls }
+                : this.settings.mobileHud.controls
+            }
+          : this.settings.mobileHud,
+        accessibility: partial.accessibility
+          ? { ...this.settings.accessibility, ...partial.accessibility }
+          : this.settings.accessibility
+      },
+      this.recommendedTier
+    );
+    this.saveSettings();
+    this.notify();
+  }
+
+  resetAllToDefaults(): void {
+    this.settings = createDefaultFullSettings(this.recommendedTier);
+    this.saveSettings();
+    this.notify();
+  }
+
+  /** Portable subset for cross-device account sync (excludes device-bound GPU preset). */
+  extractSyncedSettings(): SyncedUserSettings {
+    return {
+      keyBindings: { ...this.settings.keyBindings },
+      aimCamera: {
+        mouse: { ...this.settings.aimCamera.mouse },
+        touch: { ...this.settings.aimCamera.touch },
+        gamepad: { ...this.settings.aimCamera.gamepad },
+        aimAssist: this.settings.aimCamera.aimAssist,
+        aimSmoothing: this.settings.aimCamera.aimSmoothing,
+        fpsFov: this.settings.aimCamera.fpsFov,
+        tpsFov: this.settings.aimCamera.tpsFov,
+        cameraShakeIntensity: this.settings.aimCamera.cameraShakeIntensity
+      },
+      movement: { ...this.settings.movement },
+      mobileHud: this.settings.mobileHud,
+      accessibility: { ...this.settings.accessibility },
+      showFps: this.settings.showFps,
+      adaptiveGraphics: this.settings.adaptiveGraphics,
+      masterVolume: this.settings.masterVolume,
+      sfxVolume: this.settings.sfxVolume,
+      ambientVolume: this.settings.ambientVolume
+    };
+  }
+
+  /** Restores synced account controls/aim/movement/HUD while keeping current device graphics profile adapted. */
+  applySyncedSettings(synced?: SyncedUserSettings): void {
+    if (!synced || typeof synced !== 'object') return;
+    this.updateSettings({
+      keyBindings: synced.keyBindings as FullGameSettings['keyBindings'],
+      aimCamera: synced.aimCamera as FullGameSettings['aimCamera'],
+      movement: synced.movement as FullGameSettings['movement'],
+      mobileHud: synced.mobileHud as FullGameSettings['mobileHud'],
+      accessibility: synced.accessibility as FullGameSettings['accessibility'],
+      showFps: synced.showFps,
+      adaptiveGraphics: synced.adaptiveGraphics,
+      masterVolume: synced.masterVolume,
+      sfxVolume: synced.sfxVolume,
+      ambientVolume: synced.ambientVolume
+    });
+  }
+
+  private saveSettings(): void {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(this.settings));
+      this.hasStoredSettings = true;
+    } catch {
+      // ignore
+    }
+  }
+
+  updatePrefs(partial: Partial<LocalPlayerPrefs>): void {
+    this.prefs = { ...this.prefs, ...partial };
+    try {
+      localStorage.setItem(PROFILE_LOCAL_KEY, JSON.stringify(this.prefs));
+    } catch {
+      // ignore
+    }
+    this.notify();
+  }
+
+  onChange(fn: () => void): () => void {
+    this.listeners.push(fn);
+    return () => {
+      this.listeners = this.listeners.filter((l) => l !== fn);
+    };
+  }
+
+  private notify(): void {
+    for (const fn of this.listeners) fn();
+  }
+}
