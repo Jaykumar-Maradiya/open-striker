@@ -144,6 +144,8 @@ export class UIManager {
   private lobbyLocalPlayerId = '';
   private lobbyQrDataUrl = '';
   private lobbyQrForUrl = '';
+  private lobbyRenderKey = '';
+  private lanAddresses: string[] = [];
 
   // Profile / Economy / Character Shop / Modals
   private profile: UserProfile | null = null;
@@ -218,6 +220,17 @@ export class UIManager {
     }
     try {
       this.leaderboard = await this.api.getLeaderboard();
+    } catch {
+      // ignore if offline
+    }
+    try {
+      const res = await fetch('/api/server/info');
+      if (res.ok) {
+        const info = (await res.json()) as { lanAddresses?: string[] };
+        if (Array.isArray(info.lanAddresses)) {
+          this.lanAddresses = info.lanAddresses;
+        }
+      }
     } catch {
       // ignore if offline
     }
@@ -307,6 +320,35 @@ export class UIManager {
     localInfo: LocalHostInfo | null,
     serverUrl: string
   ): void {
+    const nextKey = JSON.stringify({
+      r: snapshot.roomId,
+      ph: snapshot.phase,
+      h: snapshot.hostId,
+      n: snapshot.name,
+      m: snapshot.mapId,
+      mo: snapshot.mode,
+      mp: snapshot.maxPlayers,
+      tl: snapshot.timeLimitSeconds,
+      sl: snapshot.scoreLimit,
+      ff: snapshot.friendlyFire,
+      pr: snapshot.isPrivate,
+      fb: snapshot.fillWithBots,
+      ic: snapshot.inviteCode,
+      lp: localPlayerId,
+      ip: this.localHostInfo?.addresses?.[0] || this.lanAddresses[0] || '',
+      pl: snapshot.players
+        .filter((p) => !p.isBot)
+        .map((p) => [p.id, p.name, p.team, p.ready, p.connected, p.characterId, p.isHost])
+    });
+
+    const shouldRender =
+      !this.lobbySnapshot ||
+      this.menuVisible ||
+      this.paused ||
+      this.matchSummary !== null ||
+      nextKey !== this.lobbyRenderKey;
+
+    this.lobbyRenderKey = nextKey;
     this.lobbySnapshot = snapshot;
     this.lobbyLocalPlayerId = localPlayerId;
     if (localInfo) this.localHostInfo = localInfo;
@@ -331,13 +373,16 @@ export class UIManager {
       }
     }
 
-    this.render();
+    if (shouldRender) {
+      this.render();
+    }
   }
 
   clearLobby(): void {
     this.lobbySnapshot = null;
     this.lobbyQrDataUrl = '';
     this.lobbyQrForUrl = '';
+    this.lobbyRenderKey = '';
   }
 
   showError(msg: string): void {
@@ -373,7 +418,7 @@ export class UIManager {
 
   private buildInviteLink(snap: RoomStateSnapshot): string {
     if (snap.scope === 'local') {
-      const primaryIp = this.localHostInfo?.addresses?.[0];
+      const primaryIp = this.localHostInfo?.addresses?.[0] || this.lanAddresses[0];
       const port = this.localHostInfo?.port || 3002;
       const hostBase = primaryIp
         ? `http://${primaryIp}:${port}`
@@ -381,10 +426,53 @@ export class UIManager {
       const hostParam = primaryIp ? `${primaryIp}:${port}` : hostBase.replace(/^https?:\/\//i, '');
       return `${hostBase}/?mode=local&host=${encodeURIComponent(hostParam)}&code=${encodeURIComponent(snap.inviteCode)}`;
     }
-    return `${window.location.origin}/?mode=online&code=${encodeURIComponent(snap.inviteCode)}`;
+    let origin = window.location.origin;
+    const host = window.location.hostname;
+    const primaryLanIp = this.lanAddresses[0];
+    if ((host === 'localhost' || host === '127.0.0.1') && primaryLanIp) {
+      const portPart = window.location.port ? `:${window.location.port}` : '';
+      origin = `${window.location.protocol}//${primaryLanIp}${portPart}`;
+    }
+    return `${origin}/?mode=online&code=${encodeURIComponent(snap.inviteCode)}`;
+  }
+
+  private async copyToClipboard(text: string): Promise<boolean> {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fall through to execCommand fallback
+      }
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      ta.style.userSelect = 'text';
+      ta.style.webkitUserSelect = 'text';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
   }
 
   private render(): void {
+    const prevScroll =
+      this.root.querySelector('.lobby-shell')?.scrollTop ??
+      this.root.querySelector('.menu-content')?.scrollTop ??
+      0;
+
     if (this.matchSummary) {
       this.renderMatchSummaryModal();
       return;
@@ -392,6 +480,8 @@ export class UIManager {
 
     if (this.lobbySnapshot) {
       this.renderLobbyScreen();
+      const lobbyEl = this.root.querySelector('.lobby-shell');
+      if (lobbyEl && prevScroll > 0) lobbyEl.scrollTop = prevScroll;
       return;
     }
 
@@ -1171,13 +1261,23 @@ export class UIManager {
 
   private bindLobbyEvents(snap: RoomStateSnapshot, currentReady: boolean, inviteLink: string): void {
     this.root.querySelector('#btn-copy-code')?.addEventListener('click', () => {
-      navigator.clipboard?.writeText(snap.inviteCode).catch(() => {});
-      this.showNotice(`Copied invitation code: ${snap.inviteCode}`);
+      this.copyToClipboard(snap.inviteCode).then((ok) => {
+        if (ok) {
+          this.showNotice(`Copied invitation code: ${snap.inviteCode}`);
+        } else {
+          this.showError(`Copy blocked by browser — code is: ${snap.inviteCode}`);
+        }
+      });
     });
 
     this.root.querySelector('#btn-copy-link')?.addEventListener('click', () => {
-      navigator.clipboard?.writeText(inviteLink).catch(() => {});
-      this.showNotice('Copied shareable invitation link to clipboard!');
+      this.copyToClipboard(inviteLink).then((ok) => {
+        if (ok) {
+          this.showNotice(`Copied invite link: ${inviteLink}`);
+        } else {
+          this.showError(`Copy blocked by browser — link: ${inviteLink}`);
+        }
+      });
     });
 
     this.root.querySelector('#btn-lobby-ready')?.addEventListener('click', () => {

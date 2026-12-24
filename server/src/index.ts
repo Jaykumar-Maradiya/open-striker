@@ -58,7 +58,7 @@ export async function startOperationStrikeServer(options: StartServerOptions = {
       game: 'OPERATION STRIKE',
       scope,
       port,
-      lanAddresses: scope === 'local' ? getLanIpv4Addresses() : [],
+      lanAddresses: getLanIpv4Addresses(),
       timestamp: Date.now()
     });
   });

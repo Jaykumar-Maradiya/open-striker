@@ -1326,9 +1326,9 @@ export class GameRoom {
           this.updateBot(p, dt, now);
         }
       }
-    }
 
-    this.callbacks.onState(this.id, this.getSnapshot());
+      this.callbacks.onState(this.id, this.getSnapshot());
+    }
   }
 
   private updateBot(bot: InternalPlayer, dt: number, now: number): void {
