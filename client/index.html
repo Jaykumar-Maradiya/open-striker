@@ -15,6 +15,21 @@
       <div id="hud-layer"></div>
       <div id="mobile-layer"></div>
       <div id="ui-layer"></div>
+      <div id="landscape-guard" class="landscape-lock-overlay" aria-live="polite">
+        <div class="landscape-lock-card">
+          <div class="landscape-phone-icon" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="68" height="68">
+              <rect x="18" y="8" width="28" height="48" rx="5" fill="none" stroke="#e6a23c" stroke-width="3" />
+              <circle cx="32" cy="49" r="2.2" fill="#e6a23c" />
+              <path d="M52 24a20 20 0 0 1-8 16" fill="none" stroke="#79eb8f" stroke-width="2.5" stroke-linecap="round" />
+              <path d="M44 36l-1 5 5-1" fill="none" stroke="#79eb8f" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <h2>ROTATE TO LANDSCAPE</h2>
+          <p>Operation Strike is optimized for landscape mode on mobile and tablet devices.</p>
+          <button id="btn-force-landscape" class="btn btn-primary" type="button">Switch to Fullscreen Landscape</button>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

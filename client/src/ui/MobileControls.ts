@@ -11,18 +11,33 @@ import {
 import type { InputManager } from '../core/InputManager.js';
 
 const CONTROL_LABELS: Record<MobileHudControlId, string> = {
-  joystick: 'JOYSTICK',
+  joystick: 'MOVE',
   fire: 'FIRE',
-  aim: 'ADS',
+  aim: 'SCOPE',
   jump: 'JUMP',
-  crouch: 'CRCH',
+  crouch: 'CROUCH',
   prone: 'PRONE',
-  reload: 'RLD',
-  weapon: 'WPN',
-  grenade: 'GREN',
+  reload: 'RELOAD',
+  weapon: 'WEAPON',
+  grenade: 'GRENADE',
   melee: 'MELEE',
-  cam: 'CAM',
+  cam: 'FPP/TPP',
   pause: 'MENU'
+};
+
+const CONTROL_ICONS: Record<MobileHudControlId, string> = {
+  joystick: `<svg viewBox="0 0 24 24" class="mctrl-svg"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="2 2"/><path d="M12 4l-2 3h4l-2-3zm0 16l-2-3h4l-2 3zM4 12l3-2v4l-3-2zm16 0l-3-2v4l3-2z" fill="currentColor"/></svg>`,
+  fire: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M15.5 3.5l5 5-9.5 9.5-5-5 9.5-9.5zm-10.5 11l4.5 4.5-3.5 1.5-2.5-2.5 1.5-3.5z" fill="currentColor"/></svg>`,
+  aim: `<svg viewBox="0 0 24 24" class="mctrl-svg"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  jump: `<svg viewBox="0 0 24 24" class="mctrl-svg"><circle cx="12" cy="5" r="2.2" fill="currentColor"/><path d="M7 13l5-4 5 4M12 9v7l-3 5M12 16l3 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  crouch: `<svg viewBox="0 0 24 24" class="mctrl-svg"><circle cx="13" cy="6" r="2.2" fill="currentColor"/><path d="M8 14l4-4 4 3-2 4h4v3h-6l-2-4-3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  prone: `<svg viewBox="0 0 24 24" class="mctrl-svg"><circle cx="18" cy="13" r="2" fill="currentColor"/><path d="M3 16h11l3-2M7 16l-2 3M13 16l2 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  reload: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z" fill="currentColor"/></svg>`,
+  weapon: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M3 10h13l2-2h3v3h-2l-1 2h-4l-1 4h-2.5l1-4H7l-2 3H3v-6z" fill="currentColor"/></svg>`,
+  grenade: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M10 3h4v2h2v2h-8V5h2V3zm-2 6h8a4 4 0 0 1 2 3.5v4A4.5 4.5 0 0 1 13.5 21h-3A4.5 4.5 0 0 1 6 16.5v-4A4 4 0 0 1 8 9z" fill="currentColor"/></svg>`,
+  melee: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M19.5 3.5L10 13l-2-2-1.5 1.5 2 2-4.5 4.5 1.5 1.5 4.5-4.5 2 2 1.5-1.5-2-2 9.5-9.5c.8-.8.8-2-.5-1.5z" fill="currentColor"/></svg>`,
+  cam: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M12 5C6.5 5 2 12 2 12s4.5 7 10 7 10-7 10-7-4.5-7-10-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" class="mctrl-svg"><path d="M19.14 12.94a7.4 7.4 0 0 0 .05-.94 7.4 7.4 0 0 0-.05-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.2 7.2 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.58.23-1.12.54-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.71 8.84a.5.5 0 0 0 .12.64l2.03 1.58a7.4 7.4 0 0 0-.05.94 7.4 7.4 0 0 0 .05.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.4 1.05.72 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.58-.23 1.12-.54 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" fill="currentColor"/></svg>`
 };
 
 export class MobileControls {
@@ -44,6 +59,7 @@ export class MobileControls {
   private editProfile: 'mobile' | 'tablet' = 'mobile';
   private selectedControlId: MobileHudControlId = 'fire';
   private snapToGrid = false;
+  private panelCollapsed = false;
   private onSaveLayout?: (layouts: { mobile: MobileHudLayout; tablet: MobileHudLayout }) => void;
   private onCloseCustomizer?: () => void;
 
@@ -56,19 +72,20 @@ export class MobileControls {
         <div id="m-look-zone" class="touch-look-zone"></div>
         <div id="m-float-zone" class="touch-float-zone hidden"></div>
         <div id="m-joystick" class="joystick-zone" data-mctrl="joystick">
+          <div class="joy-arrows"><span>▲</span><span>▶</span><span>▼</span><span>◀</span></div>
           <div id="m-joy-knob" class="joystick-knob"></div>
         </div>
-        <button id="m-shoot" class="mobile-btn m-shoot" data-mctrl="fire" type="button">FIRE</button>
-        <button id="m-aim" class="mobile-btn m-aim" data-mctrl="aim" type="button">ADS</button>
-        <button id="m-jump" class="mobile-btn m-jump" data-mctrl="jump" type="button">JUMP</button>
-        <button id="m-crouch" class="mobile-btn m-crouch" data-mctrl="crouch" type="button">CRCH</button>
-        <button id="m-prone" class="mobile-btn m-prone" data-mctrl="prone" type="button">PRONE</button>
-        <button id="m-reload" class="mobile-btn m-reload" data-mctrl="reload" type="button">RLD</button>
-        <button id="m-weapon" class="mobile-btn m-weapon" data-mctrl="weapon" type="button">WPN</button>
-        <button id="m-grenade" class="mobile-btn m-grenade" data-mctrl="grenade" type="button">GREN</button>
-        <button id="m-melee" class="mobile-btn m-melee" data-mctrl="melee" type="button">MELEE</button>
-        <button id="m-cam" class="mobile-btn m-cam" data-mctrl="cam" type="button">CAM</button>
-        <button id="m-pause" class="mobile-btn m-pause" data-mctrl="pause" type="button">MENU</button>
+        <button id="m-shoot" class="mobile-btn m-shoot is-primary-ctrl" data-mctrl="fire" type="button">${CONTROL_ICONS.fire}</button>
+        <button id="m-aim" class="mobile-btn m-aim is-primary-ctrl" data-mctrl="aim" type="button">${CONTROL_ICONS.aim}</button>
+        <button id="m-jump" class="mobile-btn m-jump" data-mctrl="jump" type="button">${CONTROL_ICONS.jump}</button>
+        <button id="m-crouch" class="mobile-btn m-crouch" data-mctrl="crouch" type="button">${CONTROL_ICONS.crouch}</button>
+        <button id="m-prone" class="mobile-btn m-prone" data-mctrl="prone" type="button">${CONTROL_ICONS.prone}</button>
+        <button id="m-reload" class="mobile-btn m-reload" data-mctrl="reload" type="button">${CONTROL_ICONS.reload}</button>
+        <button id="m-weapon" class="mobile-btn m-weapon" data-mctrl="weapon" type="button">${CONTROL_ICONS.weapon}</button>
+        <button id="m-grenade" class="mobile-btn m-grenade" data-mctrl="grenade" type="button">${CONTROL_ICONS.grenade}</button>
+        <button id="m-melee" class="mobile-btn m-melee" data-mctrl="melee" type="button">${CONTROL_ICONS.melee}</button>
+        <button id="m-cam" class="mobile-btn m-cam" data-mctrl="cam" type="button">${CONTROL_ICONS.cam}</button>
+        <button id="m-pause" class="mobile-btn m-pause" data-mctrl="pause" type="button">${CONTROL_ICONS.pause}</button>
       </div>
       <div id="mobile-hud-customizer" class="hud-customizer-overlay hidden"></div>
     `;
@@ -192,64 +209,97 @@ export class MobileControls {
     const canHideSelected = selId !== 'pause' && selId !== 'joystick';
 
     this.customizerEl.innerHTML = `
-      <div class="hud-cust-toolbar">
-        <div class="hud-cust-controls">
-          <strong style="color:#c8b07a;letter-spacing:1.2px;">CUSTOMIZE TOUCH HUD</strong>
-          <button id="cust-prof-mobile" class="btn btn-sm ${this.editProfile === 'mobile' ? 'btn-primary' : ''}" type="button">Mobile</button>
-          <button id="cust-prof-tablet" class="btn btn-sm ${this.editProfile === 'tablet' ? 'btn-primary' : ''}" type="button">Tablet</button>
-          <select id="cust-preset" class="input" style="padding:4px 8px;font-size:11px;min-height:30px;">
-            <option value="">Load Preset...</option>
-            ${(Object.keys(TOUCH_HUD_PRESETS) as TouchLayoutPresetId[])
-              .map((k) => `<option value="${k}">${TOUCH_HUD_PRESETS[k].label}</option>`)
-              .join('')}
-          </select>
-        </div>
-        <div class="hud-cust-controls">
-          <label>All Size: <input id="cust-size" type="range" min="0.75" max="1.35" step="0.05" value="${lay.buttonSize}" /></label>
-          <label>All Opacity: <input id="cust-opacity" type="range" min="0.3" max="1" step="0.05" value="${lay.buttonOpacity}" /></label>
-          <label><input id="cust-left" type="checkbox" ${lay.leftHanded ? 'checked' : ''} /> Left-Handed</label>
-          <label><input id="cust-float" type="checkbox" ${lay.joystickMode === 'floating' ? 'checked' : ''} /> Floating Stick</label>
-          <label><input id="cust-snap" type="checkbox" ${this.snapToGrid ? 'checked' : ''} /> Grid Snap</label>
-          <button id="cust-reset" class="btn btn-sm" type="button">Reset ${this.editProfile === 'tablet' ? 'Tablet' : 'Mobile'}</button>
-          <button id="cust-save" class="btn btn-sm btn-primary" type="button">Save Layouts</button>
-          <button id="cust-cancel" class="btn btn-sm btn-danger" type="button">Cancel</button>
+      <div class="cs-top-ribbon">
+        <div class="cs-ribbon-title">CONTROL SETUP</div>
+        <div class="cs-ribbon-hint">
+          <span>Please</span>
+          <button id="cust-save-top" class="cs-mini-save" type="button">Save</button>
         </div>
       </div>
-      <div class="hud-cust-toolbar" style="background:rgba(12,17,15,0.94);padding:7px 14px;border-bottom:1px solid rgba(168,184,148,0.22);">
-        <div class="hud-cust-controls">
-          <span class="badge">SELECTED: ${CONTROL_LABELS[selId]}</span>
-          <label>Btn Scale (<span id="val-sel-scale">${Math.round(selSlot.scale * 100)}%</span>):
-            <input id="cust-sel-scale" type="range" min="0.6" max="1.6" step="0.05" value="${selSlot.scale}" />
-          </label>
-          <label>Btn Opacity (<span id="val-sel-op">${Math.round(selOpacity * 100)}%</span>):
-            <input id="cust-sel-op" type="range" min="0.25" max="1.0" step="0.05" value="${selOpacity}" />
-          </label>
-          ${
-            canHideSelected
-              ? `<label><input id="cust-sel-vis" type="checkbox" ${selVisible ? 'checked' : ''} /> Visible</label>`
-              : `<span style="color:#9aa396;font-size:11px;">(Always visible)</span>`
-          }
-          <button id="cust-sel-reset" class="btn btn-sm" type="button">Reset ${CONTROL_LABELS[selId]}</button>
-        </div>
-        <span style="color:#9aa396;font-size:11px;">Tap any button to select • Drag to move</span>
-      </div>
+
       <div id="hud-cust-stage" class="hud-cust-stage ${this.snapToGrid ? 'grid-snap' : ''}">
+        <div class="cs-console ${this.panelCollapsed ? 'collapsed' : ''}">
+          <div class="cs-console-head">
+            <div class="cs-tab-pair">
+              <button id="cust-prof-mobile" class="cs-seg-btn ${this.editProfile === 'mobile' ? 'active' : ''}" type="button">MOBILE</button>
+              <button id="cust-prof-tablet" class="cs-seg-btn ${this.editProfile === 'tablet' ? 'active' : ''}" type="button">TABLET</button>
+            </div>
+            <button id="cust-collapse" class="cs-collapse-btn" type="button" title="Toggle Panel">${this.panelCollapsed ? '▼ Expand' : '▲ Hide'}</button>
+          </div>
+
+          ${
+            this.panelCollapsed
+              ? ''
+              : `
+                <div class="cs-console-row">
+                  <select id="cust-preset" class="cs-select">
+                    <option value="">Layout Preset...</option>
+                    ${(Object.keys(TOUCH_HUD_PRESETS) as TouchLayoutPresetId[])
+                      .map((k) => `<option value="${k}">${TOUCH_HUD_PRESETS[k].label}</option>`)
+                      .join('')}
+                  </select>
+                  <button id="cust-cancel" class="cs-action-btn" type="button">Exit</button>
+                  <button id="cust-reset" class="cs-action-btn" type="button">Reset</button>
+                  <button id="cust-save" class="cs-action-btn primary" type="button">Save</button>
+                </div>
+
+                <div class="cs-console-row cs-selected-row">
+                  <span class="cs-sel-pill">${CONTROL_LABELS[selId]}</span>
+                  <label class="cs-slider-lbl">
+                    <span>Size <strong id="val-sel-scale">${Math.round(selSlot.scale * 100)}%</strong></span>
+                    <input id="cust-sel-scale" type="range" min="0.6" max="1.6" step="0.05" value="${selSlot.scale}" />
+                  </label>
+                  <label class="cs-slider-lbl">
+                    <span>Opacity <strong id="val-sel-op">${Math.round(selOpacity * 100)}%</strong></span>
+                    <input id="cust-sel-op" type="range" min="0.25" max="1.0" step="0.05" value="${selOpacity}" />
+                  </label>
+                  ${
+                    canHideSelected
+                      ? `<label class="cs-check-lbl"><input id="cust-sel-vis" type="checkbox" ${selVisible ? 'checked' : ''} /> Show</label>`
+                      : `<span class="cs-locked-lbl">Locked</span>`
+                  }
+                  <button id="cust-sel-reset" class="cs-action-btn sm" type="button">Reset Btn</button>
+                </div>
+
+                <div class="cs-console-row cs-global-row">
+                  <label class="cs-slider-lbl">
+                    <span>All Size</span>
+                    <input id="cust-size" type="range" min="0.75" max="1.35" step="0.05" value="${lay.buttonSize}" />
+                  </label>
+                  <label class="cs-slider-lbl">
+                    <span>All Opacity</span>
+                    <input id="cust-opacity" type="range" min="0.3" max="1" step="0.05" value="${lay.buttonOpacity}" />
+                  </label>
+                  <label class="cs-check-lbl"><input id="cust-left" type="checkbox" ${lay.leftHanded ? 'checked' : ''} /> Left-Hand</label>
+                  <label class="cs-check-lbl"><input id="cust-float" type="checkbox" ${lay.joystickMode === 'floating' ? 'checked' : ''} /> Float Stick</label>
+                  <label class="cs-check-lbl"><input id="cust-snap" type="checkbox" ${this.snapToGrid ? 'checked' : ''} /> Grid Snap</label>
+                </div>
+              `
+          }
+        </div>
+
         ${ids
           .map((id) => {
             const slot = lay.controls[id];
             const xPct = lay.leftHanded ? 100 - slot.xPct : slot.xPct;
             const scale = id === 'joystick' ? slot.scale * lay.joystickSize : slot.scale * lay.buttonSize;
             const isStick = id === 'joystick';
+            const isPrimary = id === 'fire' || id === 'aim' || id === 'jump' || id === 'crouch' || id === 'prone' || id === 'grenade';
             const isHidden = slot.visible === false && id !== 'pause' && id !== 'joystick';
-            const op = isHidden ? 0.22 : (slot.opacity ?? lay.buttonOpacity);
+            const op = isHidden ? 0.24 : (slot.opacity ?? lay.buttonOpacity);
             const isSelected = id === selId;
             return `
               <div
-                class="hud-cust-node ${isStick ? 'is-stick' : ''} ${isSelected ? 'selected' : ''} ${isHidden ? 'is-hidden' : ''}"
+                class="hud-cust-node ${isStick ? 'is-stick' : ''} ${isPrimary ? 'is-amber' : ''} ${isSelected ? 'selected' : ''} ${isHidden ? 'is-hidden' : ''}"
                 data-drag-id="${id}"
                 style="left:${xPct}%;top:${slot.yPct}%;opacity:${op};transform:translate(-50%,-50%) scale(${scale.toFixed(2)});"
               >
-                ${CONTROL_LABELS[id]}${isHidden ? '<br/><span style="font-size:8px;opacity:0.8;">HIDDEN</span>' : ''}
+                ${
+                  isStick
+                    ? `<div class="joy-arrows"><span>▲</span><span>▶</span><span>▼</span><span>◀</span></div><div class="cs-stick-core"></div>`
+                    : `${CONTROL_ICONS[id]}`
+                }
+                <span class="cs-node-tag">${CONTROL_LABELS[id]}${isHidden ? ' (OFF)' : ''}</span>
               </div>
             `;
           })
@@ -400,7 +450,7 @@ export class MobileControls {
       this.setActiveEditLayout(this.cloneLayout(def));
       this.renderCustomizer();
     });
-    this.customizerEl.querySelector('#cust-save')?.addEventListener('click', () => {
+    const saveAndClose = () => {
       if (this.editLayouts) {
         const saved = {
           mobile: this.cloneLayout(this.editLayouts.mobile),
@@ -409,7 +459,14 @@ export class MobileControls {
         this.onSaveLayout?.(saved);
       }
       this.closeCustomizer();
+    };
+
+    this.customizerEl.querySelector('#cust-collapse')?.addEventListener('click', () => {
+      this.panelCollapsed = !this.panelCollapsed;
+      this.renderCustomizer();
     });
+    this.customizerEl.querySelector('#cust-save-top')?.addEventListener('click', saveAndClose);
+    this.customizerEl.querySelector('#cust-save')?.addEventListener('click', saveAndClose);
     this.customizerEl.querySelector('#cust-cancel')?.addEventListener('click', () => {
       this.closeCustomizer();
     });
