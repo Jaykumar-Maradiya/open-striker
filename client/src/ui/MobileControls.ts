@@ -1,8 +1,12 @@
 import {
   DEFAULT_MOBILE_HUD_LAYOUT,
+  DEFAULT_TABLET_HUD_LAYOUT,
+  TOUCH_HUD_PRESETS,
+  cloneMobileHudLayout,
   type MobileControlSlotLayout,
   type MobileHudControlId,
-  type MobileHudLayout
+  type MobileHudLayout,
+  type TouchLayoutPresetId
 } from '@operation-strike/shared';
 import type { InputManager } from '../core/InputManager.js';
 
@@ -36,8 +40,11 @@ export class MobileControls {
 
   // Customize HUD editor state
   private customizerEl: HTMLElement | null = null;
-  private editLayout: MobileHudLayout | null = null;
-  private onSaveLayout?: (layout: MobileHudLayout) => void;
+  private editLayouts: { mobile: MobileHudLayout; tablet: MobileHudLayout } | null = null;
+  private editProfile: 'mobile' | 'tablet' = 'mobile';
+  private selectedControlId: MobileHudControlId = 'fire';
+  private snapToGrid = false;
+  private onSaveLayout?: (layouts: { mobile: MobileHudLayout; tablet: MobileHudLayout }) => void;
   private onCloseCustomizer?: () => void;
 
   constructor(container: HTMLElement, input: InputManager) {
@@ -82,12 +89,7 @@ export class MobileControls {
   }
 
   private cloneLayout(src: MobileHudLayout): MobileHudLayout {
-    return {
-      ...src,
-      controls: Object.fromEntries(
-        Object.entries(src.controls).map(([k, v]) => [k, { ...v }])
-      ) as Record<MobileHudControlId, MobileControlSlotLayout>
-    };
+    return cloneMobileHudLayout(src);
   }
 
   setVisible(visible: boolean): void {
@@ -125,6 +127,9 @@ export class MobileControls {
       const el = wrap.querySelector(`[data-mctrl="${id}"]`) as HTMLElement | null;
       if (!el) continue;
       const slot = layout.controls[id];
+      const isVisible = slot.visible !== false || id === 'pause' || id === 'joystick';
+      el.style.display = isVisible ? '' : 'none';
+      if (!isVisible) continue;
       const xPct = layout.leftHanded ? 100 - slot.xPct : slot.xPct;
       const effScale =
         (id === 'joystick' ? slot.scale * layout.joystickSize : slot.scale * layout.buttonSize) *
@@ -134,16 +139,22 @@ export class MobileControls {
       el.style.right = 'auto';
       el.style.bottom = 'auto';
       el.style.transform = `translate(-50%, -50%) scale(${effScale.toFixed(2)})`;
-      el.style.opacity = String(layout.buttonOpacity);
+      el.style.opacity = String(slot.opacity ?? layout.buttonOpacity);
     }
   }
 
   openCustomizer(
-    current: MobileHudLayout,
-    onSave: (layout: MobileHudLayout) => void,
+    current: { mobile: MobileHudLayout; tablet: MobileHudLayout },
+    initialProfile: 'mobile' | 'tablet',
+    onSave: (layouts: { mobile: MobileHudLayout; tablet: MobileHudLayout }) => void,
     onClose: () => void
   ): void {
-    this.editLayout = this.cloneLayout(current);
+    this.editLayouts = {
+      mobile: this.cloneLayout(current.mobile),
+      tablet: this.cloneLayout(current.tablet)
+    };
+    this.editProfile = initialProfile;
+    this.selectedControlId = 'fire';
     this.onSaveLayout = onSave;
     this.onCloseCustomizer = onClose;
     this.renderCustomizer();
@@ -152,42 +163,93 @@ export class MobileControls {
 
   closeCustomizer(): void {
     this.customizerEl?.classList.add('hidden');
-    this.editLayout = null;
+    this.editLayouts = null;
     this.onCloseCustomizer?.();
   }
 
+  private getActiveEditLayout(): MobileHudLayout | null {
+    if (!this.editLayouts) return null;
+    return this.editProfile === 'tablet' ? this.editLayouts.tablet : this.editLayouts.mobile;
+  }
+
+  private setActiveEditLayout(next: MobileHudLayout): void {
+    if (!this.editLayouts) return;
+    if (this.editProfile === 'tablet') {
+      this.editLayouts.tablet = next;
+    } else {
+      this.editLayouts.mobile = next;
+    }
+  }
+
   private renderCustomizer(): void {
-    if (!this.customizerEl || !this.editLayout) return;
-    const lay = this.editLayout;
+    const lay = this.getActiveEditLayout();
+    if (!this.customizerEl || !lay) return;
     const ids = Object.keys(lay.controls) as MobileHudControlId[];
+    const selId = this.selectedControlId;
+    const selSlot = lay.controls[selId] || lay.controls.fire;
+    const selVisible = selSlot.visible !== false;
+    const selOpacity = selSlot.opacity ?? lay.buttonOpacity;
+    const canHideSelected = selId !== 'pause' && selId !== 'joystick';
 
     this.customizerEl.innerHTML = `
       <div class="hud-cust-toolbar">
-        <strong style="color:#c8b07a;letter-spacing:1.4px;">CUSTOMIZE MOBILE HUD — DRAG ANY CONTROL TO REPOSITION</strong>
         <div class="hud-cust-controls">
-          <label>Size: <input id="cust-size" type="range" min="0.75" max="1.35" step="0.05" value="${lay.buttonSize}" /></label>
-          <label>Opacity: <input id="cust-opacity" type="range" min="0.3" max="1" step="0.05" value="${lay.buttonOpacity}" /></label>
+          <strong style="color:#c8b07a;letter-spacing:1.2px;">CUSTOMIZE TOUCH HUD</strong>
+          <button id="cust-prof-mobile" class="btn btn-sm ${this.editProfile === 'mobile' ? 'btn-primary' : ''}" type="button">Mobile</button>
+          <button id="cust-prof-tablet" class="btn btn-sm ${this.editProfile === 'tablet' ? 'btn-primary' : ''}" type="button">Tablet</button>
+          <select id="cust-preset" class="input" style="padding:4px 8px;font-size:11px;min-height:30px;">
+            <option value="">Load Preset...</option>
+            ${(Object.keys(TOUCH_HUD_PRESETS) as TouchLayoutPresetId[])
+              .map((k) => `<option value="${k}">${TOUCH_HUD_PRESETS[k].label}</option>`)
+              .join('')}
+          </select>
+        </div>
+        <div class="hud-cust-controls">
+          <label>All Size: <input id="cust-size" type="range" min="0.75" max="1.35" step="0.05" value="${lay.buttonSize}" /></label>
+          <label>All Opacity: <input id="cust-opacity" type="range" min="0.3" max="1" step="0.05" value="${lay.buttonOpacity}" /></label>
           <label><input id="cust-left" type="checkbox" ${lay.leftHanded ? 'checked' : ''} /> Left-Handed</label>
           <label><input id="cust-float" type="checkbox" ${lay.joystickMode === 'floating' ? 'checked' : ''} /> Floating Stick</label>
-          <button id="cust-reset" class="btn" type="button">Reset Layout</button>
-          <button id="cust-save" class="btn btn-primary" type="button">Save Layout</button>
-          <button id="cust-cancel" class="btn btn-danger" type="button">Cancel</button>
+          <label><input id="cust-snap" type="checkbox" ${this.snapToGrid ? 'checked' : ''} /> Grid Snap</label>
+          <button id="cust-reset" class="btn btn-sm" type="button">Reset ${this.editProfile === 'tablet' ? 'Tablet' : 'Mobile'}</button>
+          <button id="cust-save" class="btn btn-sm btn-primary" type="button">Save Layouts</button>
+          <button id="cust-cancel" class="btn btn-sm btn-danger" type="button">Cancel</button>
         </div>
       </div>
-      <div id="hud-cust-stage" class="hud-cust-stage">
+      <div class="hud-cust-toolbar" style="background:rgba(12,17,15,0.94);padding:7px 14px;border-bottom:1px solid rgba(168,184,148,0.22);">
+        <div class="hud-cust-controls">
+          <span class="badge">SELECTED: ${CONTROL_LABELS[selId]}</span>
+          <label>Btn Scale (<span id="val-sel-scale">${Math.round(selSlot.scale * 100)}%</span>):
+            <input id="cust-sel-scale" type="range" min="0.6" max="1.6" step="0.05" value="${selSlot.scale}" />
+          </label>
+          <label>Btn Opacity (<span id="val-sel-op">${Math.round(selOpacity * 100)}%</span>):
+            <input id="cust-sel-op" type="range" min="0.25" max="1.0" step="0.05" value="${selOpacity}" />
+          </label>
+          ${
+            canHideSelected
+              ? `<label><input id="cust-sel-vis" type="checkbox" ${selVisible ? 'checked' : ''} /> Visible</label>`
+              : `<span style="color:#9aa396;font-size:11px;">(Always visible)</span>`
+          }
+          <button id="cust-sel-reset" class="btn btn-sm" type="button">Reset ${CONTROL_LABELS[selId]}</button>
+        </div>
+        <span style="color:#9aa396;font-size:11px;">Tap any button to select • Drag to move</span>
+      </div>
+      <div id="hud-cust-stage" class="hud-cust-stage ${this.snapToGrid ? 'grid-snap' : ''}">
         ${ids
           .map((id) => {
             const slot = lay.controls[id];
             const xPct = lay.leftHanded ? 100 - slot.xPct : slot.xPct;
             const scale = id === 'joystick' ? slot.scale * lay.joystickSize : slot.scale * lay.buttonSize;
             const isStick = id === 'joystick';
+            const isHidden = slot.visible === false && id !== 'pause' && id !== 'joystick';
+            const op = isHidden ? 0.22 : (slot.opacity ?? lay.buttonOpacity);
+            const isSelected = id === selId;
             return `
               <div
-                class="hud-cust-node ${isStick ? 'is-stick' : ''}"
+                class="hud-cust-node ${isStick ? 'is-stick' : ''} ${isSelected ? 'selected' : ''} ${isHidden ? 'is-hidden' : ''}"
                 data-drag-id="${id}"
-                style="left:${xPct}%;top:${slot.yPct}%;opacity:${lay.buttonOpacity};transform:translate(-50%,-50%) scale(${scale.toFixed(2)});"
+                style="left:${xPct}%;top:${slot.yPct}%;opacity:${op};transform:translate(-50%,-50%) scale(${scale.toFixed(2)});"
               >
-                ${CONTROL_LABELS[id]}
+                ${CONTROL_LABELS[id]}${isHidden ? '<br/><span style="font-size:8px;opacity:0.8;">HIDDEN</span>' : ''}
               </div>
             `;
           })
@@ -197,23 +259,35 @@ export class MobileControls {
 
     const stage = this.customizerEl.querySelector('#hud-cust-stage') as HTMLElement;
 
-    // Drag-and-drop via Pointer Events (works on both desktop mouse and mobile touch!)
+    // Drag-and-drop & tap-to-select via Pointer Events
     this.customizerEl.querySelectorAll<HTMLElement>('[data-drag-id]').forEach((node) => {
       node.addEventListener('pointerdown', (ev) => {
         ev.preventDefault();
         const id = node.dataset.dragId as MobileHudControlId;
+        const startX = ev.clientX;
+        const startY = ev.clientY;
+        let moved = false;
+
         node.setPointerCapture(ev.pointerId);
         node.classList.add('dragging');
 
         const onMove = (mEv: PointerEvent) => {
-          if (!this.editLayout) return;
+          const curLay = this.getActiveEditLayout();
+          if (!curLay) return;
+          if (!moved && Math.hypot(mEv.clientX - startX, mEv.clientY - startY) > 4) {
+            moved = true;
+          }
           const rect = stage.getBoundingClientRect();
-          const rawX = ((mEv.clientX - rect.left) / Math.max(1, rect.width)) * 100;
-          const rawY = ((mEv.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+          let rawX = ((mEv.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+          let rawY = ((mEv.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+          if (this.snapToGrid) {
+            rawX = Math.round(rawX / 2) * 2;
+            rawY = Math.round(rawY / 2) * 2;
+          }
           const clampedX = Math.max(5, Math.min(95, rawX));
-          const clampedY = Math.max(12, Math.min(93, rawY));
-          this.editLayout.controls[id].xPct = this.editLayout.leftHanded ? 100 - clampedX : clampedX;
-          this.editLayout.controls[id].yPct = clampedY;
+          const clampedY = Math.max(10, Math.min(93, rawY));
+          curLay.controls[id].xPct = curLay.leftHanded ? 100 - clampedX : clampedX;
+          curLay.controls[id].yPct = clampedY;
           node.style.left = `${clampedX}%`;
           node.style.top = `${clampedY}%`;
         };
@@ -223,6 +297,10 @@ export class MobileControls {
           node.removeEventListener('pointermove', onMove);
           node.removeEventListener('pointerup', onUp);
           node.removeEventListener('pointercancel', onUp);
+          if (this.selectedControlId !== id) {
+            this.selectedControlId = id;
+            this.renderCustomizer();
+          }
         };
 
         node.addEventListener('pointermove', onMove);
@@ -231,34 +309,103 @@ export class MobileControls {
       });
     });
 
+    this.customizerEl.querySelector('#cust-prof-mobile')?.addEventListener('click', () => {
+      this.editProfile = 'mobile';
+      this.renderCustomizer();
+    });
+    this.customizerEl.querySelector('#cust-prof-tablet')?.addEventListener('click', () => {
+      this.editProfile = 'tablet';
+      this.renderCustomizer();
+    });
+    this.customizerEl.querySelector('#cust-preset')?.addEventListener('change', (e) => {
+      const key = (e.target as HTMLSelectElement).value as TouchLayoutPresetId | '';
+      if (!key || !TOUCH_HUD_PRESETS[key]) return;
+      this.setActiveEditLayout(this.cloneLayout(TOUCH_HUD_PRESETS[key].layout));
+      this.renderCustomizer();
+    });
+
     this.customizerEl.querySelector('#cust-size')?.addEventListener('input', (e) => {
-      if (!this.editLayout) return;
-      this.editLayout.buttonSize = Number((e.target as HTMLInputElement).value);
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      cur.buttonSize = Number((e.target as HTMLInputElement).value);
       this.renderCustomizer();
     });
     this.customizerEl.querySelector('#cust-opacity')?.addEventListener('input', (e) => {
-      if (!this.editLayout) return;
-      this.editLayout.buttonOpacity = Number((e.target as HTMLInputElement).value);
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      cur.buttonOpacity = Number((e.target as HTMLInputElement).value);
       this.renderCustomizer();
     });
     this.customizerEl.querySelector('#cust-left')?.addEventListener('change', (e) => {
-      if (!this.editLayout) return;
-      this.editLayout.leftHanded = (e.target as HTMLInputElement).checked;
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      cur.leftHanded = (e.target as HTMLInputElement).checked;
       this.renderCustomizer();
     });
     this.customizerEl.querySelector('#cust-float')?.addEventListener('change', (e) => {
-      if (!this.editLayout) return;
-      this.editLayout.joystickMode = (e.target as HTMLInputElement).checked ? 'floating' : 'fixed';
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      cur.joystickMode = (e.target as HTMLInputElement).checked ? 'floating' : 'fixed';
       this.renderCustomizer();
     });
+    this.customizerEl.querySelector('#cust-snap')?.addEventListener('change', (e) => {
+      this.snapToGrid = (e.target as HTMLInputElement).checked;
+      this.renderCustomizer();
+    });
+
+    // Selected control inspector events
+    this.customizerEl.querySelector('#cust-sel-scale')?.addEventListener('input', (e) => {
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      const val = Number((e.target as HTMLInputElement).value);
+      cur.controls[this.selectedControlId].scale = val;
+      const lbl = this.customizerEl?.querySelector('#val-sel-scale');
+      if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+      const node = this.customizerEl?.querySelector<HTMLElement>(`[data-drag-id="${this.selectedControlId}"]`);
+      if (node) {
+        const sc = this.selectedControlId === 'joystick' ? val * cur.joystickSize : val * cur.buttonSize;
+        node.style.transform = `translate(-50%,-50%) scale(${sc.toFixed(2)})`;
+      }
+    });
+    this.customizerEl.querySelector('#cust-sel-op')?.addEventListener('input', (e) => {
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      const val = Number((e.target as HTMLInputElement).value);
+      cur.controls[this.selectedControlId].opacity = val;
+      const lbl = this.customizerEl?.querySelector('#val-sel-op');
+      if (lbl) lbl.textContent = `${Math.round(val * 100)}%`;
+      const node = this.customizerEl?.querySelector<HTMLElement>(`[data-drag-id="${this.selectedControlId}"]`);
+      if (node) node.style.opacity = String(val);
+    });
+    this.customizerEl.querySelector('#cust-sel-vis')?.addEventListener('change', (e) => {
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      cur.controls[this.selectedControlId].visible = (e.target as HTMLInputElement).checked;
+      this.renderCustomizer();
+    });
+    this.customizerEl.querySelector('#cust-sel-reset')?.addEventListener('click', () => {
+      const cur = this.getActiveEditLayout();
+      if (!cur) return;
+      const def =
+        this.editProfile === 'tablet'
+          ? DEFAULT_TABLET_HUD_LAYOUT.controls[this.selectedControlId]
+          : DEFAULT_MOBILE_HUD_LAYOUT.controls[this.selectedControlId];
+      cur.controls[this.selectedControlId] = { ...def };
+      this.renderCustomizer();
+    });
+
     this.customizerEl.querySelector('#cust-reset')?.addEventListener('click', () => {
-      this.editLayout = this.cloneLayout(DEFAULT_MOBILE_HUD_LAYOUT);
+      const def =
+        this.editProfile === 'tablet' ? DEFAULT_TABLET_HUD_LAYOUT : DEFAULT_MOBILE_HUD_LAYOUT;
+      this.setActiveEditLayout(this.cloneLayout(def));
       this.renderCustomizer();
     });
     this.customizerEl.querySelector('#cust-save')?.addEventListener('click', () => {
-      if (this.editLayout) {
-        const saved = this.cloneLayout(this.editLayout);
-        this.applyLayout(saved);
+      if (this.editLayouts) {
+        const saved = {
+          mobile: this.cloneLayout(this.editLayouts.mobile),
+          tablet: this.cloneLayout(this.editLayouts.tablet)
+        };
         this.onSaveLayout?.(saved);
       }
       this.closeCustomizer();

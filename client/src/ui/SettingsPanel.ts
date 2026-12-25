@@ -1,8 +1,11 @@
 import {
   DEFAULT_KEY_BINDINGS,
   DEFAULT_MOBILE_HUD_LAYOUT,
+  DEFAULT_TABLET_HUD_LAYOUT,
   GRAPHICS_PRESETS,
   KEY_BINDING_LABELS,
+  TOUCH_HUD_PRESETS,
+  cloneMobileHudLayout,
   detectKeyBindingConflicts,
   formatKeyCodeLabel,
   type AdvancedGraphicsSettings,
@@ -11,7 +14,8 @@ import {
   type GraphicsPresetMode,
   type InputDeviceMode,
   type KeyBindingAction,
-  type Quality3
+  type Quality3,
+  type TouchLayoutPresetId
 } from '@operation-strike/shared';
 import type { DeviceCapabilityProfile } from '../core/DeviceCapability.js';
 import type { PerformanceSnapshot } from '../core/PerformanceMonitor.js';
@@ -40,6 +44,7 @@ const SUB_TABS: Array<{ id: SettingsSubTab; label: string }> = [
 
 export class SettingsPanel {
   activeTab: SettingsSubTab = 'graphics';
+  private hudProfileEdit: 'mobile' | 'tablet' | null = null;
   private draftAdvanced: AdvancedGraphicsSettings | null = null;
   private listeningAction: KeyBindingAction | null = null;
   private keyCaptureCleanup: (() => void) | null = null;
@@ -48,7 +53,7 @@ export class SettingsPanel {
     private store: SettingsStore,
     private getDeviceProfile: () => DeviceCapabilityProfile,
     private getPerfSnapshot: () => PerformanceSnapshot,
-    private onOpenMobileHudEditor: () => void,
+    private onOpenMobileHudEditor: (targetProfile?: 'mobile' | 'tablet') => void,
     private onSettingsSynced: () => void,
     private onNotice: (msg: string) => void,
     private requestRender: () => void
@@ -494,18 +499,48 @@ export class SettingsPanel {
     `;
   }
 
+  private getActiveHudEditProfile(): 'mobile' | 'tablet' {
+    if (this.hudProfileEdit) return this.hudProfileEdit;
+    const dev = this.store.settings.inputDevice;
+    if (dev === 'tablet') return 'tablet';
+    if (dev === 'mobile') return 'mobile';
+    return this.getDeviceProfile().input.isTabletViewport ? 'tablet' : 'mobile';
+  }
+
   private renderMobileHudTab(): string {
-    const m = this.store.settings.mobileHud;
+    const profile = this.getActiveHudEditProfile();
+    const isTablet = profile === 'tablet';
+    const m = isTablet ? this.store.settings.tabletHud : this.store.settings.mobileHud;
+    const detectedTablet =
+      this.store.settings.inputDevice === 'tablet' ||
+      (this.store.settings.inputDevice === 'auto' && this.getDeviceProfile().input.isTabletViewport);
     return `
       <div class="grid-2" style="align-items:start;">
         <div class="panel">
-          <strong style="color:#c8b07a;letter-spacing:1.3px;display:block;margin-bottom:8px;">INTERACTIVE MOBILE HUD EDITOR</strong>
+          <strong style="color:#c8b07a;letter-spacing:1.3px;display:block;margin-bottom:8px;">MOBILE & TABLET CUSTOM HUD EDITOR</strong>
+          <div class="btn-row" style="margin-bottom:10px;">
+            <button id="mhud-prof-mobile" class="btn btn-sm ${!isTablet ? 'btn-primary' : ''}" type="button">
+              Mobile (Phone) ${!detectedTablet ? '• Active' : ''}
+            </button>
+            <button id="mhud-prof-tablet" class="btn btn-sm ${isTablet ? 'btn-primary' : ''}" type="button">
+              Tablet / iPad ${detectedTablet ? '• Active' : ''}
+            </button>
+          </div>
           <p style="font-size:12px;color:#9aa396;margin:0 0 12px;">
-            Drag and reposition every touch button (Joystick, Fire, Aim, Jump, Crouch, Prone, Reload, Weapon, Grenade, Melee, Camera, Menu) to fit phones or tablets safely away from notches and gesture zones.
+            Customize independent layouts for <strong>${isTablet ? 'Tablet / Large Touchscreen' : 'Mobile Phone'}</strong>: drag any button, resize/hide individual controls, snap to grid, or apply a preset.
           </p>
+          <div class="form-row">
+            <label>Apply Starting Preset (${isTablet ? 'Tablet' : 'Mobile'})</label>
+            <select id="mhud-preset" class="input">
+              <option value="">Choose Preset...</option>
+              ${(Object.keys(TOUCH_HUD_PRESETS) as TouchLayoutPresetId[])
+                .map((k) => `<option value="${k}">${TOUCH_HUD_PRESETS[k].label}</option>`)
+                .join('')}
+            </select>
+          </div>
           <div class="btn-row">
             <button id="btn-open-hud-editor" class="btn btn-primary">Open Customize HUD Editor</button>
-            <button id="btn-reset-mhud" class="btn">Reset Layout</button>
+            <button id="btn-reset-mhud" class="btn">Reset ${isTablet ? 'Tablet' : 'Mobile'} Layout</button>
           </div>
           <div class="form-row" style="margin-top:14px;">
             <label><input id="mhud-left" type="checkbox" ${m.leftHanded ? 'checked' : ''} /> Left-Handed Mode (Mirror Layout)</label>
@@ -520,7 +555,7 @@ export class SettingsPanel {
         </div>
 
         <div class="panel">
-          <strong style="color:#c8b07a;letter-spacing:1.3px;display:block;margin-bottom:8px;">TOUCH BUTTON & JOYSTICK TUNING</strong>
+          <strong style="color:#c8b07a;letter-spacing:1.3px;display:block;margin-bottom:8px;">${isTablet ? 'TABLET' : 'MOBILE'} BUTTON & JOYSTICK TUNING</strong>
           <div class="form-row">
             <label>Button Size: <strong id="val-mhud-bsize">${Math.round(m.buttonSize * 100)}%</strong></label>
             <input id="mhud-bsize" type="range" min="0.75" max="1.35" step="0.05" value="${m.buttonSize}" />
@@ -902,29 +937,58 @@ export class SettingsPanel {
       });
     });
 
-    // 5. Mobile HUD tab
+    // 5. Mobile & Tablet HUD tab
+    const hudProfile = this.getActiveHudEditProfile();
+    const updateActiveHud = (patch: Partial<typeof this.store.settings.mobileHud>) => {
+      if (hudProfile === 'tablet') {
+        this.store.updateSettings({ tabletHud: { ...this.store.settings.tabletHud, ...patch } });
+      } else {
+        this.store.updateSettings({ mobileHud: { ...this.store.settings.mobileHud, ...patch } });
+      }
+    };
+
+    root.querySelector('#mhud-prof-mobile')?.addEventListener('click', () => {
+      this.hudProfileEdit = 'mobile';
+      this.requestRender();
+    });
+    root.querySelector('#mhud-prof-tablet')?.addEventListener('click', () => {
+      this.hudProfileEdit = 'tablet';
+      this.requestRender();
+    });
+    root.querySelector('#mhud-preset')?.addEventListener('change', (e) => {
+      const key = (e.target as HTMLSelectElement).value as TouchLayoutPresetId | '';
+      if (!key || !TOUCH_HUD_PRESETS[key]) return;
+      const cloned = cloneMobileHudLayout(TOUCH_HUD_PRESETS[key].layout);
+      if (hudProfile === 'tablet') {
+        this.store.updateSettings({ tabletHud: cloned });
+      } else {
+        this.store.updateSettings({ mobileHud: cloned });
+      }
+      this.onSettingsSynced();
+      this.onNotice(`Applied "${TOUCH_HUD_PRESETS[key].label}" to ${hudProfile === 'tablet' ? 'Tablet' : 'Mobile'} layout.`);
+      this.requestRender();
+    });
+
     root.querySelector('#btn-open-hud-editor')?.addEventListener('click', () => {
-      this.onOpenMobileHudEditor();
+      this.onOpenMobileHudEditor(hudProfile);
     });
     root.querySelector('#btn-reset-mhud')?.addEventListener('click', () => {
-      this.store.updateSettings({ mobileHud: { ...DEFAULT_MOBILE_HUD_LAYOUT } });
+      if (hudProfile === 'tablet') {
+        this.store.updateSettings({ tabletHud: cloneMobileHudLayout(DEFAULT_TABLET_HUD_LAYOUT) });
+        this.onNotice('Tablet HUD layout reset to default.');
+      } else {
+        this.store.updateSettings({ mobileHud: cloneMobileHudLayout(DEFAULT_MOBILE_HUD_LAYOUT) });
+        this.onNotice('Mobile HUD layout reset to default.');
+      }
       this.onSettingsSynced();
-      this.onNotice('Mobile HUD layout reset to default.');
       this.requestRender();
     });
     root.querySelector('#mhud-left')?.addEventListener('change', (e) => {
-      this.store.updateSettings({
-        mobileHud: { ...this.store.settings.mobileHud, leftHanded: (e.target as HTMLInputElement).checked }
-      });
+      updateActiveHud({ leftHanded: (e.target as HTMLInputElement).checked });
       this.onSettingsSynced();
     });
     root.querySelector('#mhud-joymode')?.addEventListener('change', (e) => {
-      this.store.updateSettings({
-        mobileHud: {
-          ...this.store.settings.mobileHud,
-          joystickMode: (e.target as HTMLSelectElement).value as 'fixed' | 'floating'
-        }
-      });
+      updateActiveHud({ joystickMode: (e.target as HTMLSelectElement).value as 'fixed' | 'floating' });
       this.onSettingsSynced();
     });
 
@@ -940,16 +1004,16 @@ export class SettingsPanel {
     };
 
     bindRange('#mhud-bsize', '#val-mhud-bsize', (v) => `${Math.round(v * 100)}%`, (v) =>
-      this.store.updateSettings({ mobileHud: { ...this.store.settings.mobileHud, buttonSize: v } })
+      updateActiveHud({ buttonSize: v })
     );
     bindRange('#mhud-bop', '#val-mhud-bop', (v) => `${Math.round(v * 100)}%`, (v) =>
-      this.store.updateSettings({ mobileHud: { ...this.store.settings.mobileHud, buttonOpacity: v } })
+      updateActiveHud({ buttonOpacity: v })
     );
     bindRange('#mhud-jsize', '#val-mhud-jsize', (v) => `${Math.round(v * 100)}%`, (v) =>
-      this.store.updateSettings({ mobileHud: { ...this.store.settings.mobileHud, joystickSize: v } })
+      updateActiveHud({ joystickSize: v })
     );
     bindRange('#mhud-jsens', '#val-mhud-jsens', (v) => v.toFixed(2), (v) =>
-      this.store.updateSettings({ mobileHud: { ...this.store.settings.mobileHud, joystickSensitivity: v } })
+      updateActiveHud({ joystickSensitivity: v })
     );
 
     // 6. Aim & Camera tab

@@ -240,13 +240,22 @@ export class Engine {
       onPlayClickSound: () => this.audio.playUiClick(),
       getDeviceProfile: () => this.deviceProfile,
       getPerfSnapshot: () => this.perfMonitor.getSnapshot(),
-      onOpenMobileHudEditor: () => {
+      onOpenMobileHudEditor: (targetProfile?: 'mobile' | 'tablet') => {
         this.ui.setMenuVisible(false);
+        const initialProfile =
+          targetProfile ?? (this.isTabletHudActive() ? 'tablet' : 'mobile');
         this.mobile.openCustomizer(
-          this.store.settings.mobileHud,
-          (savedLayout) => {
-            this.store.updateSettings({ mobileHud: savedLayout });
-            this.ui.showNotice('Mobile HUD layout saved.');
+          {
+            mobile: this.store.settings.mobileHud,
+            tablet: this.store.settings.tabletHud
+          },
+          initialProfile,
+          (savedLayouts) => {
+            this.store.updateSettings({
+              mobileHud: savedLayouts.mobile,
+              tabletHud: savedLayouts.tablet
+            });
+            this.ui.showNotice('Mobile & Tablet HUD layouts saved.');
           },
           () => {
             this.ui.setMenuVisible(true);
@@ -416,7 +425,7 @@ export class Engine {
     );
     this.input.configure(s.keyBindings, s.movement, s.aimCamera.gamepad);
     this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.ambientVolume);
-    this.mobile.applyLayout(s.mobileHud);
+    this.mobile.applyLayout(this.isTabletHudActive() ? s.tabletHud : s.mobileHud);
     this.mobile.setSensitivity(
       s.aimCamera.touch.sensitivity,
       s.movement.joystickDeadzone,
@@ -424,6 +433,13 @@ export class Engine {
     );
     this.hud.applyAccessibility(s.accessibility.highContrastHud, s.accessibility.hudScale);
     this.updateMobileControlsVisibility();
+  }
+
+  private isTabletHudActive(): boolean {
+    const dev = this.store.settings.inputDevice;
+    if (dev === 'tablet') return true;
+    if (dev === 'mobile') return false;
+    return this.deviceProfile.input.isTabletViewport;
   }
 
   private isMobileControlsActive(): boolean {

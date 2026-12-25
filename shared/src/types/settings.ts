@@ -121,7 +121,9 @@ export type MobileHudControlId =
 export interface MobileControlSlotLayout {
   xPct: number; // 2..98 (% of viewport width)
   yPct: number; // 4..96 (% of viewport height)
-  scale: number; // 0.7..1.4
+  scale: number; // 0.6..1.6
+  visible?: boolean; // default true
+  opacity?: number; // optional per-control opacity 0.25..1.0
 }
 
 export interface MobileHudLayout {
@@ -179,8 +181,9 @@ export interface FullGameSettings {
   // Movement
   movement: MovementSettings;
 
-  // Mobile HUD
+  // Mobile & Tablet HUD
   mobileHud: MobileHudLayout;
+  tabletHud: MobileHudLayout;
 
   // Audio & Accessibility
   masterVolume: number;
@@ -195,6 +198,7 @@ export interface SyncedUserSettings {
   aimCamera?: Partial<AimCameraSettings>;
   movement?: Partial<MovementSettings>;
   mobileHud?: Partial<MobileHudLayout>;
+  tabletHud?: Partial<MobileHudLayout>;
   accessibility?: Partial<AccessibilitySettings>;
   showFps?: boolean;
   adaptiveGraphics?: boolean;
@@ -361,20 +365,119 @@ export const DEFAULT_MOBILE_HUD_LAYOUT: MobileHudLayout = {
   buttonSize: 1.0,
   buttonOpacity: 0.85,
   controls: {
-    joystick: { xPct: 14, yPct: 76, scale: 1.0 },
-    fire: { xPct: 88, yPct: 74, scale: 1.15 },
-    aim: { xPct: 76, yPct: 68, scale: 1.0 },
-    jump: { xPct: 88, yPct: 54, scale: 0.95 },
-    crouch: { xPct: 76, yPct: 83, scale: 0.92 },
-    prone: { xPct: 65, yPct: 85, scale: 0.88 },
-    reload: { xPct: 77, yPct: 54, scale: 0.92 },
-    weapon: { xPct: 65, yPct: 72, scale: 0.9 },
-    grenade: { xPct: 89, yPct: 40, scale: 0.88 },
-    melee: { xPct: 65, yPct: 58, scale: 0.88 },
-    cam: { xPct: 89, yPct: 24, scale: 0.88 },
-    pause: { xPct: 92, yPct: 10, scale: 0.85 }
+    joystick: { xPct: 14, yPct: 76, scale: 1.0, visible: true },
+    fire: { xPct: 88, yPct: 74, scale: 1.15, visible: true },
+    aim: { xPct: 76, yPct: 68, scale: 1.0, visible: true },
+    jump: { xPct: 88, yPct: 54, scale: 0.95, visible: true },
+    crouch: { xPct: 76, yPct: 83, scale: 0.92, visible: true },
+    prone: { xPct: 65, yPct: 85, scale: 0.88, visible: true },
+    reload: { xPct: 77, yPct: 54, scale: 0.92, visible: true },
+    weapon: { xPct: 65, yPct: 72, scale: 0.9, visible: true },
+    grenade: { xPct: 89, yPct: 40, scale: 0.88, visible: true },
+    melee: { xPct: 65, yPct: 58, scale: 0.88, visible: true },
+    cam: { xPct: 89, yPct: 24, scale: 0.88, visible: true },
+    pause: { xPct: 92, yPct: 10, scale: 0.85, visible: true }
   }
 };
+
+export const DEFAULT_TABLET_HUD_LAYOUT: MobileHudLayout = {
+  leftHanded: false,
+  joystickMode: 'fixed',
+  joystickSize: 1.1,
+  joystickSensitivity: 1.05,
+  buttonSize: 1.1,
+  buttonOpacity: 0.86,
+  controls: {
+    joystick: { xPct: 12, yPct: 76, scale: 1.05, visible: true },
+    fire: { xPct: 90, yPct: 72, scale: 1.2, visible: true },
+    aim: { xPct: 80, yPct: 66, scale: 1.05, visible: true },
+    jump: { xPct: 90, yPct: 52, scale: 1.0, visible: true },
+    crouch: { xPct: 80, yPct: 82, scale: 0.95, visible: true },
+    prone: { xPct: 71, yPct: 84, scale: 0.9, visible: true },
+    reload: { xPct: 81, yPct: 52, scale: 0.95, visible: true },
+    weapon: { xPct: 71, yPct: 71, scale: 0.94, visible: true },
+    grenade: { xPct: 91, yPct: 38, scale: 0.92, visible: true },
+    melee: { xPct: 71, yPct: 57, scale: 0.9, visible: true },
+    cam: { xPct: 91, yPct: 22, scale: 0.9, visible: true },
+    pause: { xPct: 94, yPct: 8, scale: 0.88, visible: true }
+  }
+};
+
+export type TouchLayoutPresetId =
+  | 'mobile_default'
+  | 'tablet_default'
+  | 'claw_4_finger'
+  | 'two_thumb_compact';
+
+export const TOUCH_HUD_PRESETS: Record<TouchLayoutPresetId, { label: string; layout: MobileHudLayout }> = {
+  mobile_default: {
+    label: 'Mobile Default (2-Thumb)',
+    layout: DEFAULT_MOBILE_HUD_LAYOUT
+  },
+  tablet_default: {
+    label: 'Tablet Ergonomic (Wide Reach)',
+    layout: DEFAULT_TABLET_HUD_LAYOUT
+  },
+  claw_4_finger: {
+    label: '4-Finger Claw (Top Triggers)',
+    layout: {
+      leftHanded: false,
+      joystickMode: 'fixed',
+      joystickSize: 1.0,
+      joystickSensitivity: 1.1,
+      buttonSize: 1.0,
+      buttonOpacity: 0.85,
+      controls: {
+        joystick: { xPct: 14, yPct: 76, scale: 1.05, visible: true },
+        fire: { xPct: 16, yPct: 22, scale: 1.2, visible: true },
+        aim: { xPct: 84, yPct: 22, scale: 1.15, visible: true },
+        jump: { xPct: 88, yPct: 56, scale: 1.0, visible: true },
+        crouch: { xPct: 77, yPct: 72, scale: 0.95, visible: true },
+        prone: { xPct: 67, yPct: 84, scale: 0.9, visible: true },
+        reload: { xPct: 88, yPct: 76, scale: 1.0, visible: true },
+        weapon: { xPct: 77, yPct: 54, scale: 0.92, visible: true },
+        grenade: { xPct: 90, yPct: 39, scale: 0.9, visible: true },
+        melee: { xPct: 67, yPct: 66, scale: 0.9, visible: true },
+        cam: { xPct: 54, yPct: 12, scale: 0.85, visible: true },
+        pause: { xPct: 93, yPct: 9, scale: 0.85, visible: true }
+      }
+    }
+  },
+  two_thumb_compact: {
+    label: 'Compact 2-Thumb (Minimal)',
+    layout: {
+      leftHanded: false,
+      joystickMode: 'floating',
+      joystickSize: 0.95,
+      joystickSensitivity: 1.0,
+      buttonSize: 0.95,
+      buttonOpacity: 0.82,
+      controls: {
+        joystick: { xPct: 15, yPct: 76, scale: 1.0, visible: true },
+        fire: { xPct: 88, yPct: 75, scale: 1.2, visible: true },
+        aim: { xPct: 76, yPct: 68, scale: 1.05, visible: true },
+        jump: { xPct: 88, yPct: 55, scale: 0.95, visible: true },
+        crouch: { xPct: 76, yPct: 84, scale: 0.92, visible: true },
+        prone: { xPct: 65, yPct: 85, scale: 0.85, visible: false },
+        reload: { xPct: 76, yPct: 52, scale: 0.92, visible: true },
+        weapon: { xPct: 65, yPct: 72, scale: 0.9, visible: true },
+        grenade: { xPct: 88, yPct: 39, scale: 0.88, visible: true },
+        melee: { xPct: 65, yPct: 58, scale: 0.85, visible: false },
+        cam: { xPct: 89, yPct: 22, scale: 0.85, visible: true },
+        pause: { xPct: 92, yPct: 10, scale: 0.85, visible: true }
+      }
+    }
+  }
+};
+
+export function cloneMobileHudLayout(src: MobileHudLayout): MobileHudLayout {
+  return {
+    ...src,
+    controls: Object.fromEntries(
+      Object.entries(src.controls).map(([k, v]) => [k, { ...v }])
+    ) as Record<MobileHudControlId, MobileControlSlotLayout>
+  };
+}
 
 export const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
   highContrastHud: false,
@@ -411,12 +514,8 @@ export function createDefaultFullSettings(
     fov: DEFAULT_AIM_CAMERA.fpsFov,
     invertY: DEFAULT_AIM_CAMERA.mouse.invertY,
     movement: { ...DEFAULT_MOVEMENT_SETTINGS },
-    mobileHud: {
-      ...DEFAULT_MOBILE_HUD_LAYOUT,
-      controls: Object.fromEntries(
-        Object.entries(DEFAULT_MOBILE_HUD_LAYOUT.controls).map(([k, v]) => [k, { ...v }])
-      ) as Record<MobileHudControlId, MobileControlSlotLayout>
-    },
+    mobileHud: cloneMobileHudLayout(DEFAULT_MOBILE_HUD_LAYOUT),
+    tabletHud: cloneMobileHudLayout(DEFAULT_TABLET_HUD_LAYOUT),
     masterVolume: 0.75,
     sfxVolume: 0.85,
     ambientVolume: 0.45,
@@ -540,26 +639,36 @@ export function sanitizeFullSettings(
     weaponBobIntensity: clamp(movRaw.weaponBobIntensity, 0, 1, DEFAULT_MOVEMENT_SETTINGS.weaponBobIntensity)
   };
 
-  const hudRaw = (raw.mobileHud || {}) as Partial<MobileHudLayout>;
-  const controls = {} as Record<MobileHudControlId, MobileControlSlotLayout>;
-  for (const id of Object.keys(DEFAULT_MOBILE_HUD_LAYOUT.controls) as MobileHudControlId[]) {
-    const def = DEFAULT_MOBILE_HUD_LAYOUT.controls[id];
-    const c = hudRaw.controls?.[id];
-    controls[id] = {
-      xPct: clamp(c?.xPct, 4, 96, def.xPct),
-      yPct: clamp(c?.yPct, 6, 94, def.yPct),
-      scale: clamp(c?.scale, 0.7, 1.4, def.scale)
+  const sanitizeHudLayout = (
+    hudInput: Partial<MobileHudLayout> | undefined,
+    fallback: MobileHudLayout
+  ): MobileHudLayout => {
+    const hudRaw = (hudInput || {}) as Partial<MobileHudLayout>;
+    const controls = {} as Record<MobileHudControlId, MobileControlSlotLayout>;
+    for (const id of Object.keys(fallback.controls) as MobileHudControlId[]) {
+      const def = fallback.controls[id];
+      const c = hudRaw.controls?.[id];
+      controls[id] = {
+        xPct: clamp(c?.xPct, 4, 96, def.xPct),
+        yPct: clamp(c?.yPct, 6, 94, def.yPct),
+        scale: clamp(c?.scale, 0.6, 1.6, def.scale),
+        visible: typeof c?.visible === 'boolean' ? c.visible : def.visible !== false,
+        opacity: c?.opacity !== undefined ? clamp(c.opacity, 0.25, 1.0, 1.0) : undefined
+      };
+    }
+    return {
+      leftHanded: typeof hudRaw.leftHanded === 'boolean' ? hudRaw.leftHanded : fallback.leftHanded,
+      joystickMode: pick(hudRaw.joystickMode, ['fixed', 'floating'] as const, fallback.joystickMode),
+      joystickSize: clamp(hudRaw.joystickSize, 0.75, 1.4, fallback.joystickSize),
+      joystickSensitivity: clamp(hudRaw.joystickSensitivity, 0.5, 2.0, fallback.joystickSensitivity),
+      buttonSize: clamp(hudRaw.buttonSize, 0.75, 1.35, fallback.buttonSize),
+      buttonOpacity: clamp(hudRaw.buttonOpacity, 0.3, 1.0, fallback.buttonOpacity),
+      controls
     };
-  }
-  const mobileHud: MobileHudLayout = {
-    leftHanded: typeof hudRaw.leftHanded === 'boolean' ? hudRaw.leftHanded : false,
-    joystickMode: pick(hudRaw.joystickMode, ['fixed', 'floating'] as const, 'fixed'),
-    joystickSize: clamp(hudRaw.joystickSize, 0.75, 1.4, 1.0),
-    joystickSensitivity: clamp(hudRaw.joystickSensitivity, 0.5, 2.0, 1.0),
-    buttonSize: clamp(hudRaw.buttonSize, 0.75, 1.35, 1.0),
-    buttonOpacity: clamp(hudRaw.buttonOpacity, 0.3, 1.0, 0.85),
-    controls
   };
+
+  const mobileHud = sanitizeHudLayout(raw.mobileHud, DEFAULT_MOBILE_HUD_LAYOUT);
+  const tabletHud = sanitizeHudLayout(raw.tabletHud, DEFAULT_TABLET_HUD_LAYOUT);
 
   const accRaw = (raw.accessibility || {}) as Partial<AccessibilitySettings>;
   const accessibility: AccessibilitySettings = {
@@ -602,6 +711,7 @@ export function sanitizeFullSettings(
     invertY: aimCamera.mouse.invertY,
     movement,
     mobileHud,
+    tabletHud,
     masterVolume: clamp(raw.masterVolume, 0, 1, 0.75),
     sfxVolume: clamp(raw.sfxVolume, 0, 1, 0.85),
     ambientVolume: clamp(raw.ambientVolume, 0, 1, 0.45),

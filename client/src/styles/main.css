@@ -2100,6 +2100,20 @@ select.input {
   border-color: #79eb8f;
   box-shadow: 0 0 18px rgba(121, 235, 143, 0.45);
 }
+.hud-cust-node.selected {
+  border-color: #e6a23c;
+  box-shadow: 0 0 0 3px rgba(230, 162, 60, 0.32), 0 0 20px rgba(230, 162, 60, 0.45);
+}
+.hud-cust-node.is-hidden {
+  border-style: dotted;
+  color: #9aa396;
+}
+.hud-cust-stage.grid-snap {
+  background-image:
+    linear-gradient(rgba(200, 176, 122, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(200, 176, 122, 0.08) 1px, transparent 1px);
+  background-size: 2% 2%;
+}
 
 #hud-container.high-contrast {
   filter: contrast(1.22);

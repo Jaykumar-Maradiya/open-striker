@@ -109,7 +109,7 @@ export interface UIActions {
   onPlayClickSound: () => void;
   getDeviceProfile: () => DeviceCapabilityProfile;
   getPerfSnapshot: () => PerformanceSnapshot;
-  onOpenMobileHudEditor: () => void;
+  onOpenMobileHudEditor: (targetProfile?: 'mobile' | 'tablet') => void;
 }
 
 export class UIManager {
@@ -200,7 +200,7 @@ export class UIManager {
       this.store,
       () => this.actions.getDeviceProfile(),
       () => this.actions.getPerfSnapshot(),
-      () => this.actions.onOpenMobileHudEditor(),
+      (targetProfile?: 'mobile' | 'tablet') => this.actions.onOpenMobileHudEditor(targetProfile),
       () => this.syncPrefsToServer(),
       (msg) => this.showNotice(msg),
       () => this.render()

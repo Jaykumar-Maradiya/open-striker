@@ -175,6 +175,15 @@ export class SettingsStore {
                 : this.settings.mobileHud.controls
             }
           : this.settings.mobileHud,
+        tabletHud: partial.tabletHud
+          ? {
+              ...this.settings.tabletHud,
+              ...partial.tabletHud,
+              controls: partial.tabletHud.controls
+                ? { ...this.settings.tabletHud.controls, ...partial.tabletHud.controls }
+                : this.settings.tabletHud.controls
+            }
+          : this.settings.tabletHud,
         accessibility: partial.accessibility
           ? { ...this.settings.accessibility, ...partial.accessibility }
           : this.settings.accessibility
@@ -207,6 +216,7 @@ export class SettingsStore {
       },
       movement: { ...this.settings.movement },
       mobileHud: this.settings.mobileHud,
+      tabletHud: this.settings.tabletHud,
       accessibility: { ...this.settings.accessibility },
       showFps: this.settings.showFps,
       adaptiveGraphics: this.settings.adaptiveGraphics,
@@ -224,6 +234,7 @@ export class SettingsStore {
       aimCamera: synced.aimCamera as FullGameSettings['aimCamera'],
       movement: synced.movement as FullGameSettings['movement'],
       mobileHud: synced.mobileHud as FullGameSettings['mobileHud'],
+      tabletHud: synced.tabletHud as FullGameSettings['tabletHud'],
       accessibility: synced.accessibility as FullGameSettings['accessibility'],
       showFps: synced.showFps,
       adaptiveGraphics: synced.adaptiveGraphics,
