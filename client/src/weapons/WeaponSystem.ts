@@ -9,6 +9,7 @@ import {
   type WeaponLoadout,
   type WeaponUpgradeState
 } from '@operation-strike/shared';
+import { getWeaponTextureSet } from './WeaponPBR.js';
 
 interface TracerEffect {
   mesh: THREE.Mesh;
@@ -28,6 +29,50 @@ interface ExplosionEffect {
   durationMs: number;
 }
 
+interface SmokePuffEffect {
+  mesh: THREE.Mesh;
+  velocity: THREE.Vector3;
+  startedAt: number;
+  durationMs: number;
+}
+
+function addTriggerAndGuard(
+  group: THREE.Group,
+  darkMetal: THREE.Material,
+  y = -0.025,
+  z = 0.01
+): void {
+  const guardBot = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.008, 0.055), darkMetal);
+  guardBot.position.set(0, y - 0.022, z);
+  group.add(guardBot);
+  const guardFront = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.028, 0.008), darkMetal);
+  guardFront.position.set(0, y - 0.01, z - 0.024);
+  group.add(guardFront);
+  const trigger = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.022, 0.01), darkMetal);
+  trigger.position.set(0, y - 0.004, z + 0.002);
+  trigger.rotation.x = 0.35;
+  group.add(trigger);
+}
+
+function addPicatinnyRail(
+  group: THREE.Group,
+  mat: THREE.Material,
+  y: number,
+  zCenter: number,
+  length: number
+): void {
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.009, length), mat);
+  base.position.set(0, y, zCenter);
+  group.add(base);
+  const teeth = Math.max(3, Math.floor(length / 0.028));
+  const toothGeo = new THREE.BoxGeometry(0.032, 0.005, 0.012);
+  for (let i = 0; i < teeth; i++) {
+    const t = new THREE.Mesh(toothGeo, mat);
+    t.position.set(0, y + 0.005, zCenter - length / 2 + 0.014 + i * (length / teeth));
+    group.add(t);
+  }
+}
+
 export function buildWeaponMesh(
   weaponId: WeaponId,
   upgradeState?: WeaponUpgradeState
@@ -38,20 +83,33 @@ export function buildWeaponMesh(
   const accentColor = skin && skin.id !== 'default' ? skin.accentColor : cfg.accentColor;
 
   const group = new THREE.Group();
+  const metalTex = getWeaponTextureSet('gunmetal', primaryColor);
+  const polyTex = getWeaponTextureSet(
+    weaponId === 'revolver' || weaponId === 'shotgun' ? 'wood' : 'polymer',
+    accentColor
+  );
+  const darkTex = getWeaponTextureSet('gunmetal', '#1d2023');
+
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: primaryColor,
-    roughness: 0.42,
-    metalness: 0.68
+    map: metalTex.map,
+    normalMap: metalTex.normalMap,
+    roughnessMap: metalTex.roughnessMap,
+    roughness: 0.44,
+    metalness: 0.72
   });
   const accentMat = new THREE.MeshStandardMaterial({
-    color: accentColor,
-    roughness: 0.5,
-    metalness: 0.4
+    map: polyTex.map,
+    normalMap: polyTex.normalMap,
+    roughnessMap: polyTex.roughnessMap,
+    roughness: 0.68,
+    metalness: 0.14
   });
   const darkMetal = new THREE.MeshStandardMaterial({
-    color: '#181a1c',
-    roughness: 0.35,
-    metalness: 0.82
+    map: darkTex.map,
+    normalMap: darkTex.normalMap,
+    roughnessMap: darkTex.roughnessMap,
+    roughness: 0.36,
+    metalness: 0.84
   });
   const glowMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -60,128 +118,210 @@ export function buildWeaponMesh(
     roughness: 0.25,
     metalness: 0.5
   });
+  const lensGlassMat = new THREE.MeshStandardMaterial({
+    color: '#2d687d',
+    emissive: '#0e2833',
+    roughness: 0.1,
+    metalness: 0.9,
+    transparent: true,
+    opacity: 0.72
+  });
 
   if (weaponId === 'pistol') {
-    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.055, 0.24), bodyMat);
-    slide.position.set(0, 0.04, -0.05);
-    group.add(slide);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.028, 0.22), darkMetal);
+    frame.position.set(0, 0.018, -0.05);
+    group.add(frame);
 
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.12, 0.065), accentMat);
-    grip.position.set(0, -0.04, 0.03);
-    grip.rotation.x = 0.22;
+    const slideGroup = new THREE.Group();
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.036, 0.23), bodyMat);
+    slide.position.set(0, 0.046, -0.055);
+    slideGroup.add(slide);
+    // Front & rear iron sights
+    const fSight = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.012, 0.012), glowMat);
+    fSight.position.set(0, 0.068, -0.155);
+    slideGroup.add(fSight);
+    const rSight = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.012, 0.014), darkMetal);
+    rSight.position.set(0, 0.068, 0.04);
+    slideGroup.add(rSight);
+    group.add(slideGroup);
+    group.userData.slide = slideGroup;
+
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.125, 0.062), accentMat);
+    grip.position.set(0, -0.042, 0.035);
+    grip.rotation.x = 0.24;
     group.add(grip);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.08, 8), darkMetal);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.11, 0.045), darkMetal);
+    mag.position.set(0, -0.055, 0.038);
+    mag.rotation.x = 0.24;
+    group.add(mag);
+    group.userData.magazine = mag;
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.08, 10), darkMetal);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.045, -0.18);
+    barrel.position.set(0, 0.045, -0.185);
     group.add(barrel);
+    addTriggerAndGuard(group, darkMetal, 0.004, -0.015);
   } else if (weaponId === 'revolver') {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.06, 0.18), bodyMat);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.056, 0.18), bodyMat);
     frame.position.set(0, 0.035, -0.04);
     group.add(frame);
 
-    const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.07, 10), darkMetal);
+    const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.072, 12), darkMetal);
     cylinder.rotation.x = Math.PI / 2;
     cylinder.position.set(0, 0.04, -0.06);
     group.add(cylinder);
+    group.userData.magazine = cylinder;
 
-    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.038, 0.22), bodyMat);
-    barrel.position.set(0, 0.048, -0.2);
+    const barrel = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.036, 0.23), bodyMat);
+    barrel.position.set(0, 0.05, -0.2);
     group.add(barrel);
+    const underLug = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.2, 8), darkMetal);
+    underLug.rotation.x = Math.PI / 2;
+    underLug.position.set(0, 0.026, -0.19);
+    group.add(underLug);
 
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.13, 0.06), accentMat);
-    grip.position.set(0, -0.045, 0.05);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.13, 0.058), accentMat);
+    grip.position.set(0, -0.045, 0.052);
     grip.rotation.x = 0.34;
     group.add(grip);
+    addTriggerAndGuard(group, darkMetal, 0.005, 0.0);
   } else if (weaponId === 'smg') {
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.09, 0.36), bodyMat);
-    receiver.position.set(0, 0.02, -0.08);
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.082, 0.36), bodyMat);
+    receiver.position.set(0, 0.022, -0.08);
     group.add(receiver);
+    addPicatinnyRail(group, darkMetal, 0.066, -0.08, 0.3);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.16, 8), darkMetal);
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.018, 0.06), darkMetal);
+    bolt.position.set(0.028, 0.038, -0.08);
+    group.add(bolt);
+    group.userData.slide = bolt;
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.014, 0.18, 10), darkMetal);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.03, -0.32);
+    barrel.position.set(0, 0.03, -0.33);
     group.add(barrel);
+    const comp = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.015, 0.045, 10), darkMetal);
+    comp.rotation.x = Math.PI / 2;
+    comp.position.set(0, 0.03, -0.43);
+    group.add(comp);
 
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.18, 0.05), darkMetal);
-    mag.position.set(0, -0.09, -0.12);
-    mag.rotation.x = 0.12;
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.11, 0.052), accentMat);
+    grip.position.set(0, -0.048, 0.04);
+    grip.rotation.x = 0.25;
+    group.add(grip);
+
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.19, 0.046), darkMetal);
+    mag.position.set(0, -0.095, -0.12);
+    mag.rotation.x = 0.14;
     group.add(mag);
+    group.userData.magazine = mag;
 
-    const optic = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.09), accentMat);
-    optic.position.set(0, 0.085, -0.06);
-    group.add(optic);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.055, 0.18), darkMetal);
+    stock.position.set(0, 0.02, 0.18);
+    group.add(stock);
+    addTriggerAndGuard(group, darkMetal, -0.012, -0.01);
   } else if (weaponId === 'shotgun') {
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.085, 0.34), bodyMat);
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.082, 0.34), bodyMat);
     receiver.position.set(0, 0.02, -0.04);
     group.add(receiver);
+    addPicatinnyRail(group, darkMetal, 0.064, -0.04, 0.22);
 
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.26), accentMat);
-    stock.position.set(0, -0.01, 0.22);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.09, 0.28), accentMat);
+    stock.position.set(0, -0.012, 0.22);
+    stock.rotation.x = -0.08;
     group.add(stock);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.56, 8), darkMetal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.018, 0.58, 12), darkMetal);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0.04, -0.45);
+    barrel.position.set(0, 0.042, -0.45);
     group.add(barrel);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.48, 10), bodyMat);
+    tube.rotation.x = Math.PI / 2;
+    tube.position.set(0, 0.008, -0.4);
+    group.add(tube);
 
-    const pump = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.055, 0.22), accentMat);
-    pump.position.set(0, -0.005, -0.38);
+    const pump = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.22, 10), accentMat);
+    pump.rotation.x = Math.PI / 2;
+    pump.position.set(0, 0.005, -0.38);
     group.add(pump);
+    group.userData.slide = pump;
+    addTriggerAndGuard(group, darkMetal, -0.012, 0.04);
   } else if (weaponId === 'sniper_rifle') {
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.48), bodyMat);
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.078, 0.5), bodyMat);
     receiver.position.set(0, 0.02, -0.06);
     group.add(receiver);
+    addPicatinnyRail(group, darkMetal, 0.062, -0.06, 0.34);
 
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.095, 0.3), accentMat);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.095, 0.3), accentMat);
     stock.position.set(0, 0, 0.28);
     group.add(stock);
+    const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.032, 0.14), darkMetal);
+    cheek.position.set(0, 0.055, 0.26);
+    group.add(cheek);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.017, 0.72, 10), darkMetal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.017, 0.74, 12), darkMetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.035, -0.62);
     group.add(barrel);
+    const muzzleBrake = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.034, 0.075), darkMetal);
+    muzzleBrake.position.set(0, 0.035, -1.0);
+    group.add(muzzleBrake);
 
-    const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.34, 10), darkMetal);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.12, 0.085), darkMetal);
+    mag.position.set(0, -0.065, -0.1);
+    group.add(mag);
+    group.userData.magazine = mag;
+
+    const scopeTube = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.36, 12), darkMetal);
     scopeTube.rotation.x = Math.PI / 2;
-    scopeTube.position.set(0, 0.1, -0.1);
+    scopeTube.position.set(0, 0.102, -0.1);
     group.add(scopeTube);
-
-    const scopeLens = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.025, 0.08, 10),
-      accentMat
-    );
+    const scopeBell = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.024, 0.085, 12), darkMetal);
+    scopeBell.rotation.x = Math.PI / 2;
+    scopeBell.position.set(0, 0.102, -0.29);
+    group.add(scopeBell);
+    const scopeLens = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.01, 12), lensGlassMat);
     scopeLens.rotation.x = Math.PI / 2;
-    scopeLens.position.set(0, 0.1, -0.28);
+    scopeLens.position.set(0, 0.102, -0.33);
     group.add(scopeLens);
+    addTriggerAndGuard(group, darkMetal, -0.012, 0.05);
   } else if (weaponId === 'lmg') {
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.11, 0.48), bodyMat);
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.105, 0.5), bodyMat);
     receiver.position.set(0, 0.025, -0.08);
     group.add(receiver);
+    addPicatinnyRail(group, darkMetal, 0.08, -0.06, 0.34);
 
     const boxMag = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.13, 0.14), accentMat);
     boxMag.position.set(0, -0.09, -0.12);
     group.add(boxMag);
+    group.userData.magazine = boxMag;
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.022, 0.46, 10), darkMetal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.48, 12), darkMetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.035, -0.54);
     group.add(barrel);
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.28, 10), darkMetal);
+    shroud.rotation.x = Math.PI / 2;
+    shroud.position.set(0, 0.035, -0.44);
+    group.add(shroud);
 
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.11, 0.26), darkMetal);
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.105, 0.26), darkMetal);
     stock.position.set(0, 0.01, 0.28);
     group.add(stock);
+    addTriggerAndGuard(group, darkMetal, -0.02, 0.06);
   } else if (weaponId === 'grenade_launcher') {
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.09, 0.36), bodyMat);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.088, 0.36), bodyMat);
     frame.position.set(0, 0.03, -0.06);
     group.add(frame);
 
-    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.16, 12), accentMat);
+    const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.16, 14), accentMat);
     drum.rotation.x = Math.PI / 2;
     drum.position.set(0, -0.01, -0.1);
     group.add(drum);
+    group.userData.magazine = drum;
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.36, 12), darkMetal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.36, 14), darkMetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.03, -0.4);
     group.add(barrel);
@@ -189,111 +329,162 @@ export function buildWeaponMesh(
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.09, 0.24), darkMetal);
     stock.position.set(0, 0.01, 0.24);
     group.add(stock);
+    addTriggerAndGuard(group, darkMetal, -0.015, 0.06);
   } else if (weaponId === 'rocket_launcher') {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.068, 1.15, 14), bodyMat);
+    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.068, 1.15, 16), bodyMat);
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, 0.04, -0.2);
     group.add(tube);
 
-    const frontBell = new THREE.Mesh(new THREE.CylinderGeometry(0.082, 0.065, 0.14, 14), accentMat);
+    const frontBell = new THREE.Mesh(new THREE.CylinderGeometry(0.084, 0.065, 0.14, 16), accentMat);
     frontBell.rotation.x = Math.PI / 2;
     frontBell.position.set(0, 0.04, -0.8);
     group.add(frontBell);
 
-    const rearBell = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.084, 0.14, 14), darkMetal);
+    const rearBell = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.086, 0.14, 16), darkMetal);
     rearBell.rotation.x = Math.PI / 2;
     rearBell.position.set(0, 0.04, 0.42);
     group.add(rearBell);
+
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.11, 0.055), darkMetal);
+    grip.position.set(0, -0.06, -0.22);
+    group.add(grip);
 
     const sight = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.06, 0.12), darkMetal);
     sight.position.set(-0.075, 0.07, -0.28);
     group.add(sight);
   } else if (weaponId === 'energy_rifle') {
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.105, 0.56), bodyMat);
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.1, 0.56), bodyMat);
     chassis.position.set(0, 0.025, -0.14);
     group.add(chassis);
+    addPicatinnyRail(group, darkMetal, 0.078, -0.1, 0.28);
 
-    const coilTop = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.022, 0.38), glowMat);
-    coilTop.position.set(0, 0.082, -0.22);
+    const cell = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.12, 0.08), darkMetal);
+    cell.position.set(0, -0.06, -0.12);
+    group.add(cell);
+    group.userData.magazine = cell;
+
+    const coilTop = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.018, 0.38), glowMat);
+    coilTop.position.set(0, 0.08, -0.24);
     group.add(coilTop);
-
-    const coilSideL = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.03, 0.34), glowMat);
-    coilSideL.position.set(-0.042, 0.03, -0.24);
+    const coilSideL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.34), glowMat);
+    coilSideL.position.set(-0.04, 0.03, -0.24);
     group.add(coilSideL);
-
     const coilSideR = coilSideL.clone();
-    coilSideR.position.x = 0.042;
+    coilSideR.position.x = 0.04;
     group.add(coilSideR);
 
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.1, 0.24), darkMetal);
     stock.position.set(0, 0.01, 0.24);
     group.add(stock);
+    addTriggerAndGuard(group, darkMetal, -0.02, 0.02);
   } else if (weaponId === 'special_railgun') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.11, 0.5), bodyMat);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.108, 0.5), bodyMat);
     body.position.set(0, 0.025, -0.08);
     group.add(body);
+    addPicatinnyRail(group, darkMetal, 0.082, -0.08, 0.32);
 
-    const railUpper = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.025, 0.62), darkMetal);
+    const railUpper = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.024, 0.64), darkMetal);
     railUpper.position.set(0, 0.065, -0.58);
     group.add(railUpper);
-
-    const railLower = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.025, 0.62), darkMetal);
+    const railLower = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.024, 0.64), darkMetal);
     railLower.position.set(0, 0.005, -0.58);
     group.add(railLower);
-
-    const core = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.022, 0.58), glowMat);
+    const core = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.02, 0.58), glowMat);
     core.position.set(0, 0.035, -0.56);
     group.add(core);
+
+    const cell = new THREE.Mesh(new THREE.BoxGeometry(0.044, 0.12, 0.09), darkMetal);
+    cell.position.set(0, -0.07, -0.1);
+    group.add(cell);
+    group.userData.magazine = cell;
 
     const stock = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.11, 0.28), darkMetal);
     stock.position.set(0, 0.01, 0.28);
     group.add(stock);
+    addTriggerAndGuard(group, darkMetal, -0.02, 0.04);
   } else {
     // Assault Rifle / Advanced Rifle
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.095, 0.42), bodyMat);
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.058, 0.09, 0.42), bodyMat);
     receiver.position.set(0, 0.02, -0.06);
     group.add(receiver);
+    addPicatinnyRail(group, darkMetal, 0.068, -0.16, 0.56);
 
-    const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.07, 0.28), accentMat);
-    handguard.position.set(0, 0.025, -0.38);
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.02, 0.07), darkMetal);
+    bolt.position.set(0.028, 0.035, -0.06);
+    group.add(bolt);
+    group.userData.slide = bolt;
+
+    const handguard = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.068, 0.29), accentMat);
+    handguard.position.set(0, 0.024, -0.38);
     group.add(handguard);
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.013, 0.26, 8), darkMetal);
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 10), darkMetal);
     barrel.rotation.x = Math.PI / 2;
     barrel.position.set(0, 0.03, -0.62);
     group.add(barrel);
+    const flashHider = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.014, 0.055, 10), darkMetal);
+    flashHider.rotation.x = Math.PI / 2;
+    flashHider.position.set(0, 0.03, -0.76);
+    group.add(flashHider);
 
-    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.1, 0.24), accentMat);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.11, 0.052), accentMat);
+    grip.position.set(0, -0.055, 0.07);
+    grip.rotation.x = 0.28;
+    group.add(grip);
+
+    const stock = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.095, 0.24), accentMat);
     stock.position.set(0, 0.01, 0.24);
     group.add(stock);
+    const buttpad = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.105, 0.025), darkMetal);
+    buttpad.position.set(0, 0.008, 0.365);
+    group.add(buttpad);
 
-    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.19, 0.07), darkMetal);
+    const mag = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.19, 0.066), darkMetal);
     mag.position.set(0, -0.11, -0.12);
     mag.rotation.x = 0.18;
     group.add(mag);
+    group.userData.magazine = mag;
 
-    const optic = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.052, 0.11), darkMetal);
-    optic.position.set(0, 0.095, -0.05);
-    group.add(optic);
+    // Front iron sight post
+    const fPost = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.026, 0.016), darkMetal);
+    fPost.position.set(0, 0.076, -0.49);
+    group.add(fPost);
+    addTriggerAndGuard(group, darkMetal, -0.018, 0.01);
   }
 
   // Visual Gunsmith attachments
   const atts = upgradeState?.equippedAttachments;
   if (atts?.muzzle) {
-    const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.18, 10), darkMetal);
+    const sup = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.19, 12), darkMetal);
     sup.rotation.x = Math.PI / 2;
-    sup.position.set(0, 0.035, weaponId === 'pistol' || weaponId === 'revolver' ? -0.3 : -0.78);
+    sup.position.set(0, 0.035, weaponId === 'pistol' || weaponId === 'revolver' ? -0.3 : -0.82);
     group.add(sup);
   }
   if (atts?.underbarrel) {
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.11, 0.038), darkMetal);
-    grip.position.set(0, -0.06, -0.34);
-    group.add(grip);
+    const fg = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.019, 0.11, 10), darkMetal);
+    fg.position.set(0, -0.065, -0.34);
+    group.add(fg);
   }
   if (atts?.optic && weaponId !== 'sniper_rifle') {
-    const holo = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.052, 0.13), glowMat);
-    holo.position.set(0, 0.105, -0.08);
-    group.add(holo);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.016, 0.09), darkMetal);
+    base.position.set(0, 0.082, -0.08);
+    group.add(base);
+    const hoodL = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.038, 0.08), darkMetal);
+    hoodL.position.set(-0.02, 0.105, -0.08);
+    group.add(hoodL);
+    const hoodR = hoodL.clone();
+    hoodR.position.x = 0.02;
+    group.add(hoodR);
+    const hoodTop = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.007, 0.08), darkMetal);
+    hoodTop.position.set(0, 0.125, -0.08);
+    group.add(hoodTop);
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.032, 0.006), lensGlassMat);
+    glass.position.set(0, 0.105, -0.095);
+    group.add(glass);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.003, 6, 6), glowMat);
+    dot.position.set(0, 0.105, -0.092);
+    group.add(dot);
   }
 
   return group;
@@ -315,14 +506,21 @@ export class WeaponSystem {
   private lastFireTime = 0;
   private triggerReleased = true;
   reloading = false;
+  private reloadStartTime = 0;
   private reloadEndTime = 0;
   private recoilOffsetZ = 0;
   private recoilRotX = 0;
+  private recoilRotY = 0;
+  private recoilRotZ = 0;
+  private slideKick = 0;
+  private equipDropOffset = 0;
+  private magBaseY = 0;
   private bobTime = 0;
   heat = 0;
 
   private tracers: TracerEffect[] = [];
   private sparks: SparkEffect[] = [];
+  private smokePuffs: SmokePuffEffect[] = [];
   private explosions: ExplosionEffect[] = [];
   private scene: THREE.Scene;
 
@@ -330,14 +528,20 @@ export class WeaponSystem {
     this.scene = scene;
     camera.add(this.viewModelRoot);
 
-    const flashGeo = new THREE.ConeGeometry(0.06, 0.18, 6);
+    // Multi-fin star muzzle flash for realistic crisp flash silhouette
+    const flashGeo = new THREE.ConeGeometry(0.048, 0.16, 4);
     flashGeo.rotateX(-Math.PI / 2);
     const flashMat = new THREE.MeshBasicMaterial({
-      color: '#ffcf66',
+      color: '#ffd478',
       transparent: true,
-      opacity: 0.92
+      opacity: 0.92,
+      depthWrite: false
     });
     this.muzzleFlashMesh = new THREE.Mesh(flashGeo, flashMat);
+    const crossFin = new THREE.Mesh(flashGeo, flashMat);
+    crossFin.rotation.z = Math.PI / 4;
+    crossFin.scale.set(1.25, 1.25, 0.72);
+    this.muzzleFlashMesh.add(crossFin);
     this.muzzleFlashMesh.visible = false;
     this.viewModelRoot.add(this.muzzleFlashMesh);
 
@@ -453,6 +657,10 @@ export class WeaponSystem {
     }
     this.currentMesh = buildWeaponMesh(weaponId, this.upgrades[weaponId]);
     this.viewModelRoot.add(this.currentMesh);
+    const magObj = this.currentMesh.userData.magazine as THREE.Object3D | undefined;
+    this.magBaseY = magObj ? magObj.position.y : 0;
+    this.equipDropOffset = -0.26;
+    this.slideKick = 0;
 
     const muzzleZ =
       weaponId === 'sniper_rifle' || weaponId === 'special_railgun'
@@ -510,12 +718,25 @@ export class WeaponSystem {
       this.heat = Math.min(1, this.heat + cfg.overheatPerShot);
     }
 
-    // Kick + flash
-    this.recoilOffsetZ = Math.min(0.14, this.recoilOffsetZ + 0.065);
-    this.recoilRotX = Math.min(0.28, this.recoilRotX + eff.recoilPitch * 2.8);
-    this.muzzleFlashTimer = 0.045;
+    // Multi-axis recoil kick + slide/bolt blowback + muzzle flash
+    this.recoilOffsetZ = Math.min(0.14, this.recoilOffsetZ + 0.068);
+    this.recoilRotX = Math.min(0.3, this.recoilRotX + eff.recoilPitch * 2.8);
+    this.recoilRotY = THREE.MathUtils.clamp(
+      this.recoilRotY + (Math.random() - 0.5) * eff.recoilYaw * 2.4,
+      -0.08,
+      0.08
+    );
+    this.recoilRotZ = THREE.MathUtils.clamp(
+      this.recoilRotZ + (Math.random() - 0.5) * 0.07,
+      -0.1,
+      0.1
+    );
+    this.slideKick = 0.048;
+    this.muzzleFlashTimer = 0.042;
     this.muzzleFlashMesh.visible = true;
     this.muzzleFlashMesh.rotation.z = Math.random() * Math.PI * 2;
+    const fScale = cfg.weaponClass === 'sniper' || cfg.weaponClass === 'shotgun' ? 1.25 : 0.88;
+    this.muzzleFlashMesh.scale.setScalar(fScale);
     this.muzzleLight.intensity = 4.5;
 
     if (state.mag === 0 && state.reserve > 0) {
@@ -531,7 +752,8 @@ export class WeaponSystem {
     const state = this.ammoState[cfg.id];
     if (state.mag >= eff.magSize || state.reserve <= 0) return false;
     this.reloading = true;
-    this.reloadEndTime = performance.now() + eff.reloadTimeMs;
+    this.reloadStartTime = performance.now();
+    this.reloadEndTime = this.reloadStartTime + eff.reloadTimeMs;
     return true;
   }
 
@@ -613,6 +835,26 @@ export class WeaponSystem {
         expiresAt: performance.now() + (this.effectsQuality === 'low' ? 180 : 260 + Math.random() * 140)
       });
     }
+
+    // Subtle dust/smoke puff on environment impact
+    if (!isFlesh && this.effectsQuality !== 'low') {
+      const puffGeo = new THREE.SphereGeometry(0.08, 6, 5);
+      const puffMat = new THREE.MeshBasicMaterial({
+        color: '#b8b5ab',
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false
+      });
+      const puff = new THREE.Mesh(puffGeo, puffMat);
+      puff.position.copy(point);
+      this.scene.add(puff);
+      this.smokePuffs.push({
+        mesh: puff,
+        velocity: new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6),
+        startedAt: performance.now(),
+        durationMs: 360
+      });
+    }
   }
 
   update(dt: number, aiming: boolean, moveSpeed: number, grounded: boolean): void {
@@ -643,17 +885,48 @@ export class WeaponSystem {
       }
     }
 
-    // Recoil recovery
-    this.recoilOffsetZ = THREE.MathUtils.lerp(this.recoilOffsetZ, 0, Math.min(1, dt * 16));
+    // Recoil, slide blowback & weapon switch raise recovery
+    const kRec = Math.min(1, dt * 16);
+    this.recoilOffsetZ = THREE.MathUtils.lerp(this.recoilOffsetZ, 0, kRec);
     this.recoilRotX = THREE.MathUtils.lerp(this.recoilRotX, 0, Math.min(1, dt * 14));
+    this.recoilRotY = THREE.MathUtils.lerp(this.recoilRotY, 0, Math.min(1, dt * 14));
+    this.recoilRotZ = THREE.MathUtils.lerp(this.recoilRotZ, 0, Math.min(1, dt * 14));
+    this.slideKick = THREE.MathUtils.lerp(this.slideKick, 0, Math.min(1, dt * 24));
+    this.equipDropOffset = THREE.MathUtils.lerp(this.equipDropOffset, 0, Math.min(1, dt * 12));
 
-    // Viewmodel bob & ADS positioning
-    if (grounded && moveSpeed > 0.3) {
-      this.bobTime += dt * (moveSpeed > 7 ? 12 : 8);
+    // Slide / bolt blowback animation
+    const slideObj = this.currentMesh?.userData.slide as THREE.Object3D | undefined;
+    if (slideObj) {
+      slideObj.position.z = this.slideKick;
     }
-    const bobAmp = (aiming ? 0.0025 : Math.min(0.015, moveSpeed * 0.002)) * this.weaponBobScale;
+
+    // Multi-stage magazine drop & reinsert during reload
+    let reloadDropY = 0;
+    let reloadTiltX = 0;
+    let reloadTiltZ = 0;
+    const magObj = this.currentMesh?.userData.magazine as THREE.Object3D | undefined;
+    if (this.reloading) {
+      const total = Math.max(1, this.reloadEndTime - this.reloadStartTime);
+      const t = THREE.MathUtils.clamp((now - this.reloadStartTime) / total, 0, 1);
+      reloadDropY = -0.11 * Math.sin(t * Math.PI);
+      reloadTiltX = -0.42 * Math.sin(t * Math.PI);
+      reloadTiltZ = 0.36 * Math.sin(t * Math.PI);
+      if (magObj) {
+        const magOut = t < 0.25 ? t / 0.25 : t < 0.7 ? 1 : Math.max(0, 1 - (t - 0.7) / 0.22);
+        magObj.position.y = this.magBaseY - magOut * 0.24;
+      }
+    } else if (magObj) {
+      magObj.position.y = THREE.MathUtils.lerp(magObj.position.y, this.magBaseY, Math.min(1, dt * 18));
+    }
+
+    // Viewmodel idle breathing + movement bob & ADS positioning
+    const isMoving = grounded && moveSpeed > 0.3;
+    this.bobTime += dt * (isMoving ? (moveSpeed > 7 ? 12 : 8) : 1.7);
+    const bobAmp = isMoving
+      ? (aiming ? 0.0025 : Math.min(0.015, moveSpeed * 0.002)) * this.weaponBobScale
+      : (aiming ? 0.0008 : 0.0032) * this.weaponBobScale;
     const bobX = Math.cos(this.bobTime) * bobAmp;
-    const bobY = Math.abs(Math.sin(this.bobTime)) * bobAmp;
+    const bobY = isMoving ? Math.abs(Math.sin(this.bobTime)) * bobAmp : Math.sin(this.bobTime * 1.1) * bobAmp;
 
     const targetX = aiming ? 0.0 : 0.24;
     const targetY = aiming ? -0.145 : -0.22;
@@ -666,7 +939,7 @@ export class WeaponSystem {
     );
     this.viewModelRoot.position.y = THREE.MathUtils.lerp(
       this.viewModelRoot.position.y,
-      targetY - bobY - (this.reloading ? 0.14 : 0),
+      targetY - bobY + reloadDropY + this.equipDropOffset,
       Math.min(1, dt * 14)
     );
     this.viewModelRoot.position.z = THREE.MathUtils.lerp(
@@ -675,17 +948,37 @@ export class WeaponSystem {
       Math.min(1, dt * 18)
     );
 
-    const reloadTilt = this.reloading ? -0.55 : 0;
     this.viewModelRoot.rotation.x = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.x,
-      this.recoilRotX + reloadTilt,
+      this.recoilRotX + reloadTiltX + this.equipDropOffset * 1.2,
+      Math.min(1, dt * 14)
+    );
+    this.viewModelRoot.rotation.y = THREE.MathUtils.lerp(
+      this.viewModelRoot.rotation.y,
+      this.recoilRotY,
       Math.min(1, dt * 14)
     );
     this.viewModelRoot.rotation.z = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.z,
-      this.reloading ? 0.42 : 0,
+      this.recoilRotZ + reloadTiltZ,
       Math.min(1, dt * 12)
     );
+
+    // Update impact smoke puffs
+    for (let i = this.smokePuffs.length - 1; i >= 0; i--) {
+      const p = this.smokePuffs[i];
+      const progress = (now - p.startedAt) / p.durationMs;
+      if (progress >= 1) {
+        this.scene.remove(p.mesh);
+        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
+        this.smokePuffs.splice(i, 1);
+      } else {
+        p.mesh.position.addScaledVector(p.velocity, dt);
+        p.mesh.scale.setScalar(1 + progress * 2.4);
+        (p.mesh.material as THREE.MeshBasicMaterial).opacity = 0.42 * (1 - progress);
+      }
+    }
 
     // Update tracers
     for (let i = this.tracers.length - 1; i >= 0; i--) {

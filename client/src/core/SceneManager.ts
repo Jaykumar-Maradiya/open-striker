@@ -8,8 +8,17 @@ export class SceneManager {
   readonly hemiLight: THREE.HemisphereLight;
   readonly fillLight: THREE.DirectionalLight;
   private skyMesh: THREE.Mesh | null = null;
+  private skyUniforms: {
+    topColor: { value: THREE.Color };
+    bottomColor: { value: THREE.Color };
+    sunDir: { value: THREE.Vector3 };
+    sunColor: { value: THREE.Color };
+    uTime: { value: number };
+    cloudDensity: { value: number };
+  } | null = null;
   private currentMap: MapConfig | null = null;
   private advanced: AdvancedGraphicsSettings = { ...GRAPHICS_PRESETS.medium };
+  private envGeneratedFor = '';
 
   constructor() {
     this.scene = new THREE.Scene();
@@ -28,7 +37,8 @@ export class SceneManager {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
 
     // Secondary rim/bounce fill light enabled on High lighting quality
@@ -101,24 +111,78 @@ export class SceneManager {
     this.hemiLight.groundColor.set(map.groundColor);
 
     this.applyAdvanced(this.advanced);
-    this.rebuildSkyDome(map.skyTopColor, map.skyBottomColor);
+    this.rebuildSkyDome(map);
   }
 
-  private rebuildSkyDome(topHex: string, bottomHex: string): void {
+  ensureEnvironment(renderer: THREE.WebGLRenderer): void {
+    if (!this.currentMap) return;
+    const key = `${this.currentMap.id}:${this.advanced.reflections}`;
+    if (this.envGeneratedFor === key) return;
+    this.envGeneratedFor = key;
+
+    if (this.advanced.reflections === 'off') {
+      this.scene.environment = null;
+      return;
+    }
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(this.currentMap.skyBottomColor);
+    const envHemi = new THREE.HemisphereLight(
+      this.currentMap.skyTopColor,
+      this.currentMap.groundColor,
+      1.35
+    );
+    envScene.add(envHemi);
+    const envSun = new THREE.DirectionalLight(this.currentMap.sunColor, 2.2);
+    envSun.position.set(
+      this.currentMap.sunPosition.x,
+      this.currentMap.sunPosition.y,
+      this.currentMap.sunPosition.z
+    );
+    envScene.add(envSun);
+
+    const rt = pmrem.fromScene(envScene, 0.04);
+    this.scene.environment?.dispose();
+    this.scene.environment = rt.texture;
+    pmrem.dispose();
+  }
+
+  update(dt: number): void {
+    if (this.skyUniforms) {
+      this.skyUniforms.uTime.value += dt;
+    }
+  }
+
+  private rebuildSkyDome(map: MapConfig): void {
     if (this.skyMesh) {
       this.scene.remove(this.skyMesh);
       this.skyMesh.geometry.dispose();
       (this.skyMesh.material as THREE.Material).dispose();
     }
 
-    const geo = new THREE.SphereGeometry(280, 20, 14);
+    const sunDir = new THREE.Vector3(
+      map.sunPosition.x,
+      map.sunPosition.y,
+      map.sunPosition.z
+    ).normalize();
+    const cloudDensity =
+      map.id === 'desert_battlefield' ? 0.35 : map.id === 'urban_combat' ? 0.65 : 0.55;
+
+    const geo = new THREE.SphereGeometry(320, 28, 18);
+    this.skyUniforms = {
+      topColor: { value: new THREE.Color(map.skyTopColor) },
+      bottomColor: { value: new THREE.Color(map.skyBottomColor) },
+      sunDir: { value: sunDir },
+      sunColor: { value: new THREE.Color(map.sunColor) },
+      uTime: { value: 0 },
+      cloudDensity: { value: cloudDensity }
+    };
+
     const mat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: {
-        topColor: { value: new THREE.Color(topHex) },
-        bottomColor: { value: new THREE.Color(bottomHex) }
-      },
+      uniforms: this.skyUniforms,
       vertexShader: `
         varying vec3 vWorldPosition;
         void main() {
@@ -130,11 +194,63 @@ export class SceneManager {
       fragmentShader: `
         uniform vec3 topColor;
         uniform vec3 bottomColor;
+        uniform vec3 sunDir;
+        uniform vec3 sunColor;
+        uniform float uTime;
+        uniform float cloudDensity;
         varying vec3 vWorldPosition;
+
+        float hash(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+        }
+
+        float noise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash(i + vec2(0.0, 0.0)), hash(i + vec2(1.0, 0.0)), u.x),
+            mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        float fbm(vec2 p) {
+          float v = 0.0;
+          float a = 0.5;
+          for (int i = 0; i < 4; i++) {
+            v += a * noise(p);
+            p *= 2.04;
+            a *= 0.5;
+          }
+          return v;
+        }
+
         void main() {
-          float h = normalize(vWorldPosition).y;
-          float t = clamp(pow(max(h, 0.0), 0.55), 0.0, 1.0);
-          gl_FragColor = vec4(mix(bottomColor, topColor, t), 1.0);
+          vec3 dir = normalize(vWorldPosition);
+          float h = clamp(dir.y, 0.0, 1.0);
+          float grad = pow(h, 0.52);
+          vec3 sky = mix(bottomColor, topColor, grad);
+
+          // Sun disc & atmospheric Mie halo
+          float sunDot = max(dot(dir, normalize(sunDir)), 0.0);
+          float halo = pow(sunDot, 12.0) * 0.28 + pow(sunDot, 128.0) * 0.55;
+          float disc = smoothstep(0.9985, 0.9994, sunDot) * 1.4;
+          sky += sunColor * (halo + disc);
+
+          // Procedural drifting clouds above horizon
+          if (dir.y > 0.03) {
+            vec2 uv = dir.xz / (dir.y + 0.18) * 1.15;
+            uv += vec2(uTime * 0.008, uTime * 0.003);
+            float c1 = fbm(uv);
+            float c2 = fbm(uv * 2.1 - vec2(uTime * 0.004, 0.0));
+            float cloud = smoothstep(1.0 - cloudDensity * 0.65, 0.88, c1 * 0.7 + c2 * 0.3);
+            float horizonFade = smoothstep(0.03, 0.22, dir.y);
+            vec3 cloudCol = mix(bottomColor * 1.06, vec3(0.98, 0.97, 0.95), 0.72) + sunColor * pow(sunDot, 6.0) * 0.18;
+            sky = mix(sky, cloudCol, cloud * horizonFade * 0.68);
+          }
+
+          gl_FragColor = vec4(sky, 1.0);
         }
       `
     });

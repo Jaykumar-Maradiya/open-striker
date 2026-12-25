@@ -10,6 +10,7 @@ import {
   type WeaponId
 } from '@operation-strike/shared';
 import { buildWeaponMesh } from '../weapons/WeaponSystem.js';
+import { getCharacterTextureSet, getContactShadowTexture } from './CharacterPBR.js';
 
 export interface SoldierRig {
   root: THREE.Group;
@@ -40,8 +41,11 @@ export interface SoldierRig {
     landImpulse: number;
     wasAirborne: boolean;
     prevRootYaw: number;
+    prevRootX: number;
+    prevRootZ: number;
     turnBank: number;
   };
+  contactShadow?: THREE.Mesh;
   nameSprite?: THREE.Sprite;
 }
 
@@ -178,16 +182,32 @@ export function createSoldierRig(
 
   const root = new THREE.Group();
 
-  const uniformMat = new THREE.MeshStandardMaterial({ color: uniformColor, roughness: 0.78 });
+  const uniformPbr = getCharacterTextureSet('ripstop', uniformColor);
+  const vestPbr = getCharacterTextureSet('cordura', vestColor);
+  const helmetPbr = getCharacterTextureSet('composite', helmetColor);
+  const glovePbr = getCharacterTextureSet('leather', glovesColor);
+  const bootPbr = getCharacterTextureSet('leather', bootsColor);
+
+  const uniformMat = new THREE.MeshStandardMaterial({
+    map: uniformPbr.map,
+    normalMap: uniformPbr.normalMap,
+    roughnessMap: uniformPbr.roughnessMap,
+    roughness: 0.84,
+    metalness: 0.04
+  });
   const vestMat = new THREE.MeshStandardMaterial({
-    color: vestColor,
-    roughness: 0.62,
-    metalness: cfg.vestStyle === 'exo_frame' || cfg.vestStyle === 'heavy_plate' ? 0.35 : 0.12
+    map: vestPbr.map,
+    normalMap: vestPbr.normalMap,
+    roughnessMap: vestPbr.roughnessMap,
+    roughness: 0.72,
+    metalness: cfg.vestStyle === 'exo_frame' || cfg.vestStyle === 'heavy_plate' ? 0.35 : 0.1
   });
   const helmetMat = new THREE.MeshStandardMaterial({
-    color: helmetColor,
-    roughness: 0.55,
-    metalness: cfg.helmetStyle === 'cyber' ? 0.55 : 0.2
+    map: helmetPbr.map,
+    normalMap: helmetPbr.normalMap,
+    roughnessMap: helmetPbr.roughnessMap,
+    roughness: 0.6,
+    metalness: cfg.helmetStyle === 'cyber' ? 0.55 : 0.18
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -209,8 +229,20 @@ export function createSoldierRig(
     metalness: 0.78
   });
   const skinMat = new THREE.MeshStandardMaterial({ color: cfg.colors.skin, roughness: 0.62, metalness: 0.02 });
-  const gloveMat = new THREE.MeshStandardMaterial({ color: glovesColor, roughness: 0.72, metalness: 0.08 });
-  const bootMat = new THREE.MeshStandardMaterial({ color: bootsColor, roughness: 0.75, metalness: 0.1 });
+  const gloveMat = new THREE.MeshStandardMaterial({
+    map: glovePbr.map,
+    normalMap: glovePbr.normalMap,
+    roughnessMap: glovePbr.roughnessMap,
+    roughness: 0.74,
+    metalness: 0.06
+  });
+  const bootMat = new THREE.MeshStandardMaterial({
+    map: bootPbr.map,
+    normalMap: bootPbr.normalMap,
+    roughnessMap: bootPbr.roughnessMap,
+    roughness: 0.76,
+    metalness: 0.08
+  });
   const hairMat = SHARED_MATS.hair;
   const eyeWhiteMat = SHARED_MATS.eyeWhite;
   const irisMat = SHARED_MATS.iris;
@@ -620,6 +652,12 @@ export function createSoldierRig(
     glove.position.y = -0.21;
     elbow.add(glove);
 
+    // Sculpted thumb + finger mitt for realistic weapon grip
+    const thumb = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.032, 4, 6), gloveMat);
+    thumb.position.set(-side * 0.038, -0.21, -0.024);
+    thumb.rotation.z = side * 0.55;
+    elbow.add(thumb);
+
     return { arm, elbow };
   };
 
@@ -715,6 +753,27 @@ export function createSoldierRig(
   const { leg: leftLeg, knee: leftKnee, ankle: leftAnkle } = buildLeg(-1);
   const { leg: rightLeg, knee: rightKnee, ankle: rightAnkle } = buildLeg(1);
 
+  // Tactical thigh holster + leg strap on right thigh
+  const holsterStrap = new THREE.Mesh(new THREE.TorusGeometry(0.078, 0.012, 6, 14), gloveMat);
+  holsterStrap.rotation.x = Math.PI / 2;
+  holsterStrap.position.y = -0.2;
+  rightLeg.add(holsterStrap);
+  const holsterBody = new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.13, 0.085), gloveMat);
+  holsterBody.position.set(0.075, -0.2, -0.01);
+  rightLeg.add(holsterBody);
+
+  // Soft ground contact shadow under character
+  const contactShadowMat = new THREE.MeshBasicMaterial({
+    map: getContactShadowTexture(),
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false
+  });
+  const contactShadow = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.92), contactShadowMat);
+  contactShadow.rotation.x = -Math.PI / 2;
+  contactShadow.position.y = 0.016;
+  root.add(contactShadow);
+
   // Team shoulder armband
   if (team !== 'none') {
     const band = new THREE.Mesh(
@@ -760,8 +819,11 @@ export function createSoldierRig(
       landImpulse: 0,
       wasAirborne: false,
       prevRootYaw: 0,
+      prevRootX: 0,
+      prevRootZ: 0,
       turnBank: 0
     },
+    contactShadow,
     nameSprite
   };
 
@@ -893,8 +955,20 @@ export function updateSoldierAnimation(
   const targetTurnBank = THREE.MathUtils.clamp(yawDelta / safeDt, -6, 6) * 0.022 * blend.speed;
   blend.turnBank = THREE.MathUtils.lerp(blend.turnBank, targetTurnBank, smooth(8));
 
+  // World-speed synchronization to prevent foot sliding on both local and remote characters
+  const dx = rig.root.position.x - blend.prevRootX;
+  const dz = rig.root.position.z - blend.prevRootZ;
+  blend.prevRootX = rig.root.position.x;
+  blend.prevRootZ = rig.root.position.z;
+  const worldHorizSpeed = Math.hypot(dx, dz) / safeDt;
+  const isStationaryPreview = worldHorizSpeed < 0.05;
+
   // Advance gait phase smoothly proportional to blended movement speed
-  const cycleRate = THREE.MathUtils.lerp(1.6, THREE.MathUtils.lerp(7.6, 11.4, blend.sprint), blend.speed);
+  const baseRate = THREE.MathUtils.lerp(1.6, THREE.MathUtils.lerp(7.6, 11.4, blend.sprint), blend.speed);
+  const speedSyncedRate = isStationaryPreview
+    ? baseRate
+    : THREE.MathUtils.clamp(worldHorizSpeed * 1.45, 5.2, 13.5);
+  const cycleRate = THREE.MathUtils.lerp(baseRate, speedSyncedRate, blend.speed);
   rig.animTime += safeDt * cycleRate;
 
   const phaseL = rig.animTime;
@@ -972,6 +1046,13 @@ export function updateSoldierAnimation(
   const targetLegY = 0.88 - 0.25 * blend.crouch - 0.07 * blend.landImpulse + runBounce * 0.55;
   rig.leftLeg.position.y = THREE.MathUtils.lerp(rig.leftLeg.position.y, targetLegY, kPose);
   rig.rightLeg.position.y = THREE.MathUtils.lerp(rig.rightLeg.position.y, targetLegY, kPose);
+
+  // Update contact shadow scale & opacity with jump height
+  if (rig.contactShadow) {
+    const airScale = 1 - blend.jump * 0.28;
+    rig.contactShadow.scale.setScalar(airScale);
+    (rig.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.72 * (1 - blend.jump * 0.55);
+  }
 
   // Natural forward lean, subtle counter-rotation (spine twist), and weight-shift sway
   const forwardLean = -(0.04 * blend.speed + 0.14 * blend.sprint + 0.16 * blend.crouch);

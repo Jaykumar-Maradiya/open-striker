@@ -496,6 +496,7 @@ export class Engine {
     this.rendererMgr.applyAdvanced(s.graphicsQuality, s.advancedGraphics);
     this.rendererMgr.setAccessibilityFilter(s.accessibility.colorblindMode);
     this.sceneMgr.applyAdvanced(s.advancedGraphics);
+    this.sceneMgr.ensureEnvironment(this.rendererMgr.renderer);
     this.mapBuilder.setGraphicsOptions(
       s.advancedGraphics,
       this.deviceProfile.features.maxAnisotropy
@@ -1126,6 +1127,8 @@ export class Engine {
     const dt = Math.min(0.05, Math.max(0.001, dtMs / 1000));
     this.lastFrameTime = now;
     this.lastRenderTime = now;
+    this.sceneMgr.update(dt);
+    this.mapBuilder.update(dt);
 
     const perf = this.perfMonitor.recordFrame(now, dtMs);
     this.fpsSmooth = perf.currentFps;
