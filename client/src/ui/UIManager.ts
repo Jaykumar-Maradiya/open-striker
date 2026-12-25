@@ -171,6 +171,8 @@ export class UIManager {
   private pausedAsHost = false;
   private matchSummary: MatchSummary | null = null;
   private settingsPanel: SettingsPanel;
+  private lastRenderedViewKey = '';
+  private tiltBound = false;
 
   private isFullscreen(): boolean {
     return Boolean(document.fullscreenElement);
@@ -204,8 +206,61 @@ export class UIManager {
       () => this.render()
     );
     this.loadInitialProfile();
+    this.init3DTiltInteractions();
     this.render();
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
+  }
+
+  private init3DTiltInteractions(): void {
+    if (this.tiltBound) return;
+    this.tiltBound = true;
+    if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches) {
+      return;
+    }
+
+    const selector = '.tac-card, .mp-mode-card, .preset-card, .reward-tile';
+    let activeCard: HTMLElement | null = null;
+    let rafId = 0;
+
+    const resetCard = (card: HTMLElement | null): void => {
+      if (!card) return;
+      card.style.removeProperty('--rx');
+      card.style.removeProperty('--ry');
+      card.style.removeProperty('--mx');
+      card.style.removeProperty('--my');
+    };
+
+    this.root.addEventListener('pointermove', (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const target = (e.target as HTMLElement | null)?.closest(selector) as HTMLElement | null;
+      if (activeCard && activeCard !== target) {
+        resetCard(activeCard);
+      }
+      activeCard = target;
+      if (!target) return;
+
+      const clientX = e.clientX;
+      const clientY = e.clientY;
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const rect = target.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const px = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+        const py = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+        const rx = ((0.5 - py) * 7).toFixed(2);
+        const ry = ((px - 0.5) * 9).toFixed(2);
+        target.style.setProperty('--rx', `${rx}deg`);
+        target.style.setProperty('--ry', `${ry}deg`);
+        target.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+        target.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
+      });
+    });
+
+    this.root.addEventListener('pointerleave', () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      resetCard(activeCard);
+      activeCard = null;
+    });
   }
 
   private onFullscreenChange = (): void => {
@@ -486,6 +541,7 @@ export class UIManager {
     }
 
     if (!this.menuVisible) {
+      this.lastRenderedViewKey = '';
       if (this.paused) {
         this.renderPauseModal();
       } else {
@@ -493,6 +549,10 @@ export class UIManager {
       }
       return;
     }
+
+    const viewKey = `${this.activeTab}:${this.mpScreen}:${this.charSubView}`;
+    const shouldAnimateTab = viewKey !== this.lastRenderedViewKey;
+    this.lastRenderedViewKey = viewKey;
 
     const tabs: Array<{ id: MenuTab; label: string }> = [
       { id: 'play', label: 'Play' },
@@ -577,7 +637,7 @@ export class UIManager {
             }</span>
           </div>
         </aside>
-        <main class="menu-content">
+        <main class="menu-content ${shouldAnimateTab ? 'tab-enter' : ''}">
           ${this.statusMessage ? `<div class="alert-msg ${this.statusMessage.ok ? 'ok' : ''}">${this.statusMessage.text}</div>` : ''}
           ${this.renderTabContent()}
         </main>
