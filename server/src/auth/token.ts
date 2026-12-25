@@ -15,7 +15,7 @@ function base64UrlDecode(str: string): string {
   return Buffer.from(str, 'base64url').toString('utf-8');
 }
 
-export function signToken(userId: string, username: string, ttlSeconds = 60 * 60 * 24 * 7): string {
+export function signToken(userId: string, username: string, ttlSeconds = 60 * 60 * 24 * 30): string {
   const payload: TokenPayload = {
     userId,
     username,

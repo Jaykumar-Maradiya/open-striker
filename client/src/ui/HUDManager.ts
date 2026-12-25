@@ -19,9 +19,44 @@ export interface MinimapActor {
 export class HUDManager {
   private root: HTMLElement;
   private minimapCtx: CanvasRenderingContext2D | null = null;
+  private cachedMapCanvas: HTMLCanvasElement | null = null;
+  private cachedMapId = '';
   private killFeed: KillFeedEntry[] = [];
   private hitmarkerTimeout: number | null = null;
   private damageTimeout: number | null = null;
+
+  // Cached DOM refs & last-rendered values to avoid 60fps DOM thrashing
+  private elHpVal: HTMLElement | null = null;
+  private elHpFill: HTMLElement | null = null;
+  private elWeaponName: HTMLElement | null = null;
+  private elAmmoMag: HTMLElement | null = null;
+  private elAmmoRes: HTMLElement | null = null;
+  private elReloadLabel: HTMLElement | null = null;
+  private elSlots: HTMLElement | null = null;
+  private elCamMode: HTMLElement | null = null;
+  private elKd: HTMLElement | null = null;
+  private elAlpha: HTMLElement | null = null;
+  private elBravo: HTMLElement | null = null;
+  private elTimer: HTMLElement | null = null;
+  private elFps: HTMLElement | null = null;
+  private elMapName: HTMLElement | null = null;
+  private elScope: HTMLElement | null = null;
+  private elCrosshair: HTMLElement | null = null;
+
+  private lastHp = -1;
+  private lastWeaponId = '';
+  private lastAmmoMag = -1;
+  private lastAmmoRes = -1;
+  private lastReloading: boolean | null = null;
+  private lastSlotsKey = '';
+  private lastCamMode = '';
+  private lastKd = '';
+  private lastAlpha = -1;
+  private lastBravo = -1;
+  private lastTimerSec = -1;
+  private lastFpsText = '';
+  private lastMapName = '';
+  private lastShowScope: boolean | null = null;
 
   constructor(container: HTMLElement) {
     this.root = container;
@@ -113,8 +148,24 @@ export class HUDManager {
       </div>
     `;
 
-    const canvas = this.root.querySelector('#minimap-canvas') as HTMLCanvasElement | null;
-    if (canvas) this.minimapCtx = canvas.getContext('2d');
+    const canvas = this.root.querySelector('#minimap-canvas') as CanvasRenderingContext2D | HTMLCanvasElement | null;
+    if (canvas && 'getContext' in canvas) this.minimapCtx = canvas.getContext('2d');
+    this.elHpVal = this.root.querySelector('#hud-hp-val');
+    this.elHpFill = this.root.querySelector('#hud-hp-fill');
+    this.elWeaponName = this.root.querySelector('#hud-weapon-name');
+    this.elAmmoMag = this.root.querySelector('#hud-ammo-mag');
+    this.elAmmoRes = this.root.querySelector('#hud-ammo-res');
+    this.elReloadLabel = this.root.querySelector('#hud-reload-label');
+    this.elSlots = this.root.querySelector('#hud-slots');
+    this.elCamMode = this.root.querySelector('#hud-cam-mode');
+    this.elKd = this.root.querySelector('#hud-kd');
+    this.elAlpha = this.root.querySelector('#hud-alpha');
+    this.elBravo = this.root.querySelector('#hud-bravo');
+    this.elTimer = this.root.querySelector('#hud-timer');
+    this.elFps = this.root.querySelector('#hud-fps');
+    this.elMapName = this.root.querySelector('#hud-map-name');
+    this.elScope = this.root.querySelector('#hud-scope');
+    this.elCrosshair = this.root.querySelector('#hud-crosshair');
   }
 
   private adaptiveToastTimer: number | null = null;
@@ -200,63 +251,95 @@ export class HUDManager {
     showFps: boolean;
     mapName: string;
   }): void {
-    const hpPct = Math.max(0, Math.min(100, (params.health / params.maxHealth) * 100));
-    const hpVal = this.root.querySelector('#hud-hp-val');
-    const hpFill = this.root.querySelector('#hud-hp-fill') as HTMLElement | null;
-    if (hpVal) hpVal.textContent = String(Math.ceil(params.health));
-    if (hpFill) {
-      hpFill.style.width = `${hpPct}%`;
-      hpFill.classList.toggle('low', hpPct <= 30);
+    const hpValNum = Math.ceil(params.health);
+    if (hpValNum !== this.lastHp) {
+      this.lastHp = hpValNum;
+      const hpPct = Math.max(0, Math.min(100, (params.health / params.maxHealth) * 100));
+      if (this.elHpVal) this.elHpVal.textContent = String(hpValNum);
+      if (this.elHpFill) {
+        this.elHpFill.style.width = `${hpPct}%`;
+        this.elHpFill.classList.toggle('low', hpPct <= 30);
+      }
     }
 
-    const wCfg = WEAPONS[params.weaponId];
-    const wName = this.root.querySelector('#hud-weapon-name');
-    if (wName) wName.textContent = wCfg.name;
-
-    const magEl = this.root.querySelector('#hud-ammo-mag');
-    const resEl = this.root.querySelector('#hud-ammo-res');
-    const relEl = this.root.querySelector('#hud-reload-label');
-    if (magEl) magEl.textContent = String(params.ammoMag);
-    if (resEl) resEl.textContent = String(params.ammoReserve);
-    if (relEl) relEl.textContent = params.reloading ? 'RELOADING...' : '';
-
-    const slotsEl = this.root.querySelector('#hud-slots');
-    if (slotsEl) {
-      slotsEl.innerHTML = params.slots
-        .map(
-          (id, idx) =>
-            `<span class="hud-slot-pill ${idx === params.activeSlot ? 'active' : ''}">[${idx + 1}] ${WEAPONS[id].shortName}</span>`
-        )
-        .join('');
+    if (params.weaponId !== this.lastWeaponId) {
+      this.lastWeaponId = params.weaponId;
+      if (this.elWeaponName) this.elWeaponName.textContent = WEAPONS[params.weaponId].name;
     }
 
-    const camEl = this.root.querySelector('#hud-cam-mode');
-    if (camEl) camEl.textContent = `CAM: ${params.cameraMode.toUpperCase()} [V]`;
-
-    const kdEl = this.root.querySelector('#hud-kd');
-    if (kdEl) kdEl.textContent = `K ${params.kills} / D ${params.deaths}`;
-
-    const alphaEl = this.root.querySelector('#hud-alpha');
-    const bravoEl = this.root.querySelector('#hud-bravo');
-    const timerEl = this.root.querySelector('#hud-timer');
-    if (alphaEl) alphaEl.textContent = String(params.alphaScore);
-    if (bravoEl) bravoEl.textContent = String(params.bravoScore);
-    if (timerEl) {
-      const m = Math.floor(params.timeRemaining / 60);
-      const s = Math.floor(params.timeRemaining % 60);
-      timerEl.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    if (params.ammoMag !== this.lastAmmoMag) {
+      this.lastAmmoMag = params.ammoMag;
+      if (this.elAmmoMag) this.elAmmoMag.textContent = String(params.ammoMag);
+    }
+    if (params.ammoReserve !== this.lastAmmoRes) {
+      this.lastAmmoRes = params.ammoReserve;
+      if (this.elAmmoRes) this.elAmmoRes.textContent = String(params.ammoReserve);
+    }
+    if (params.reloading !== this.lastReloading) {
+      this.lastReloading = params.reloading;
+      if (this.elReloadLabel) this.elReloadLabel.textContent = params.reloading ? 'RELOADING...' : '';
     }
 
-    const fpsEl = this.root.querySelector('#hud-fps');
-    if (fpsEl) fpsEl.textContent = params.showFps ? `${Math.round(params.fps)} FPS` : '';
+    const slotsKey = `${params.slots[0]},${params.slots[1]},${params.slots[2]}:${params.activeSlot}`;
+    if (slotsKey !== this.lastSlotsKey) {
+      this.lastSlotsKey = slotsKey;
+      if (this.elSlots) {
+        this.elSlots.innerHTML = params.slots
+          .map(
+            (id, idx) =>
+              `<span class="hud-slot-pill ${idx === params.activeSlot ? 'active' : ''}">[${idx + 1}] ${WEAPONS[id].shortName}</span>`
+          )
+          .join('');
+      }
+    }
 
-    const mapEl = this.root.querySelector('#hud-map-name');
-    if (mapEl) mapEl.textContent = params.mapName.toUpperCase();
+    if (params.cameraMode !== this.lastCamMode) {
+      this.lastCamMode = params.cameraMode;
+      if (this.elCamMode) this.elCamMode.textContent = `CAM: ${params.cameraMode.toUpperCase()} [V]`;
+    }
 
-    // Sniper scope overlay in FPS ADS
+    const kdText = `K ${params.kills} / D ${params.deaths}`;
+    if (kdText !== this.lastKd) {
+      this.lastKd = kdText;
+      if (this.elKd) this.elKd.textContent = kdText;
+    }
+
+    if (params.alphaScore !== this.lastAlpha) {
+      this.lastAlpha = params.alphaScore;
+      if (this.elAlpha) this.elAlpha.textContent = String(params.alphaScore);
+    }
+    if (params.bravoScore !== this.lastBravo) {
+      this.lastBravo = params.bravoScore;
+      if (this.elBravo) this.elBravo.textContent = String(params.bravoScore);
+    }
+
+    const totalSec = Math.max(0, Math.floor(params.timeRemaining));
+    if (totalSec !== this.lastTimerSec) {
+      this.lastTimerSec = totalSec;
+      if (this.elTimer) {
+        const m = Math.floor(totalSec / 60);
+        const s = totalSec % 60;
+        this.elTimer.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+      }
+    }
+
+    const fpsText = params.showFps ? `${Math.round(params.fps)} FPS` : '';
+    if (fpsText !== this.lastFpsText) {
+      this.lastFpsText = fpsText;
+      if (this.elFps) this.elFps.textContent = fpsText;
+    }
+
+    if (params.mapName !== this.lastMapName) {
+      this.lastMapName = params.mapName;
+      if (this.elMapName) this.elMapName.textContent = params.mapName.toUpperCase();
+    }
+
     const showScope = params.aiming && params.weaponId === 'sniper_rifle' && params.cameraMode === 'fps';
-    this.root.querySelector('#hud-scope')?.classList.toggle('hidden', !showScope);
-    this.root.querySelector('#hud-crosshair')?.classList.toggle('hidden', showScope);
+    if (showScope !== this.lastShowScope) {
+      this.lastShowScope = showScope;
+      this.elScope?.classList.toggle('hidden', !showScope);
+      this.elCrosshair?.classList.toggle('hidden', showScope);
+    }
   }
 
   flashHitmarker(headshot: boolean): void {
@@ -339,17 +422,27 @@ export class HUDManager {
     const h = 148;
     const scale = w / (map.arenaHalfSize * 2);
 
-    ctx.fillStyle = '#141a16';
-    ctx.fillRect(0, 0, w, h);
-
-    // Draw buildings/cover
-    ctx.fillStyle = 'rgba(130, 145, 125, 0.38)';
-    for (const box of map.boxes) {
-      if (box.id.startsWith('wall-')) continue;
-      const bx = (box.x - box.w / 2 + map.arenaHalfSize) * scale;
-      const bz = (box.z - box.d / 2 + map.arenaHalfSize) * scale;
-      ctx.fillRect(bx, bz, Math.max(2, box.w * scale), Math.max(2, box.d * scale));
+    if (!this.cachedMapCanvas || this.cachedMapId !== map.id) {
+      this.cachedMapId = map.id;
+      const off = document.createElement('canvas');
+      off.width = w;
+      off.height = h;
+      const octx = off.getContext('2d');
+      if (octx) {
+        octx.fillStyle = '#141a16';
+        octx.fillRect(0, 0, w, h);
+        octx.fillStyle = 'rgba(130, 145, 125, 0.38)';
+        for (const box of map.boxes) {
+          if (box.id.startsWith('wall-')) continue;
+          const bx = (box.x - box.w / 2 + map.arenaHalfSize) * scale;
+          const bz = (box.z - box.d / 2 + map.arenaHalfSize) * scale;
+          octx.fillRect(bx, bz, Math.max(2, box.w * scale), Math.max(2, box.d * scale));
+        }
+      }
+      this.cachedMapCanvas = off;
     }
+
+    ctx.drawImage(this.cachedMapCanvas, 0, 0);
 
     // Draw actors
     for (const a of actors) {

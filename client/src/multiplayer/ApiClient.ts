@@ -44,7 +44,11 @@ export class ApiClient {
       headers: { Authorization: `Bearer ${token}` }
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to load profile');
+    if (!res.ok) {
+      const err = new Error(data.error || 'Failed to load profile') as Error & { status?: number };
+      err.status = res.status;
+      throw err;
+    }
     return data.profile;
   }
 

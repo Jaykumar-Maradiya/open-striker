@@ -38,7 +38,7 @@ import { NetworkClient } from '../multiplayer/NetworkClient.js';
 import { PhysicsWorld } from '../physics/PhysicsWorld.js';
 import { CameraController } from '../player/CameraController.js';
 import { PlayerController } from '../player/PlayerController.js';
-import { SettingsStore } from '../state/SettingsStore.js';
+import { SettingsStore, type PracticeMatchSnapshot } from '../state/SettingsStore.js';
 import { HUDManager, type MinimapActor } from '../ui/HUDManager.js';
 import { MobileControls } from '../ui/MobileControls.js';
 import { UIManager } from '../ui/UIManager.js';
@@ -100,6 +100,7 @@ export class Engine {
   private practiceAlphaScore = 0;
   private practiceBravoScore = 0;
   private practiceTimeRemaining = 300;
+  private practiceSaveTimer = 0;
 
   // Multiplayer & Lobby state
   private remoteActors = new Map<string, RemoteActor>();
@@ -158,7 +159,12 @@ export class Engine {
       },
       onConnectError: (_scope, msg) => this.ui.showError(`Connection failed: ${msg}`),
       onRoomsList: (rooms, scope) => this.ui.setRooms(rooms, scope),
-      onRoomError: (msg) => this.ui.showError(msg),
+      onRoomError: (msg) => {
+        if (this.appState === 'menu') {
+          this.store.updateSessionState({ wasInMatch: false, lastMatch: null });
+        }
+        this.ui.showError(msg);
+      },
       onRoomKicked: (reason) => {
         this.returnToMenu();
         this.ui.showError(reason);
@@ -267,9 +273,60 @@ export class Engine {
     this.wireCallbacks();
     this.applySettings();
     this.store.onChange(() => this.applySettings());
+    this.bindLifecyclePersistence();
+  }
+
+  private bindLifecyclePersistence(): void {
+    const saveNow = () => this.saveLiveMatchState();
+    window.addEventListener('beforeunload', saveNow);
+    window.addEventListener('pagehide', saveNow);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) saveNow();
+    });
+  }
+
+  private saveLiveMatchState(): void {
+    if (this.appState === 'practice') {
+      const wepSnap = this.weapons.exportSnapshot();
+      const snapshot: PracticeMatchSnapshot = {
+        mapId: this.currentMap.id,
+        botCount: Math.max(1, this.bots.bots.length),
+        health: this.localHealth,
+        alive: this.localAlive,
+        kills: this.localKills,
+        deaths: this.localDeaths,
+        score: this.localScore,
+        alphaScore: this.practiceAlphaScore,
+        bravoScore: this.practiceBravoScore,
+        timeRemaining: this.practiceTimeRemaining,
+        position: {
+          x: this.player.position.x,
+          y: this.player.position.y,
+          z: this.player.position.z
+        },
+        yaw: this.player.yaw,
+        pitch: this.player.pitch,
+        crouching: this.player.crouching,
+        prone: this.player.prone,
+        cameraMode: this.cameraCtrl.mode,
+        activeSlot: wepSnap.activeSlot,
+        ammo: wepSnap.ammo,
+        savedAt: Date.now()
+      };
+      this.store.updateSessionState({
+        wasInMatch: true,
+        lastMatch: {
+          type: 'practice',
+          mapId: this.currentMap.id,
+          botCount: snapshot.botCount
+        },
+        activeMatchSnapshot: snapshot
+      });
+    }
   }
 
   async start(): Promise<void> {
+    const resumeSession = this.store.getSessionState();
     await this.physics.init();
     this.setupMenuScene();
 
@@ -284,6 +341,39 @@ export class Engine {
         await this.network.connect('local', window.location.origin);
       } else {
         await this.network.connect('online');
+      }
+
+      // Automatically resume the last active game after reload/navigation/browser restart
+      if (resumeSession.wasInMatch && resumeSession.lastMatch) {
+        if (resumeSession.lastMatch.type === 'practice') {
+          this.startPractice(
+            resumeSession.lastMatch.mapId,
+            resumeSession.lastMatch.botCount,
+            resumeSession.activeMatchSnapshot ?? undefined
+          );
+        } else if (resumeSession.lastMatch.type === 'multiplayer') {
+          const lm = resumeSession.lastMatch;
+          const ok = await this.network.connect(lm.scope, lm.hostUrl);
+          if (ok) {
+            if (lm.inviteCode) {
+              this.network.joinByCode({
+                inviteCode: lm.inviteCode,
+                playerName: this.store.prefs.callsign,
+                characterId: this.store.prefs.selectedCharacterId,
+                weaponId: this.store.prefs.loadout.primary,
+                token: this.store.prefs.token || undefined
+              });
+            } else {
+              this.network.joinRoom({
+                roomId: lm.roomId,
+                playerName: this.store.prefs.callsign,
+                characterId: this.store.prefs.selectedCharacterId,
+                weaponId: this.store.prefs.loadout.primary,
+                token: this.store.prefs.token || undefined
+              });
+            }
+          }
+        }
       }
     }
 
@@ -701,6 +791,18 @@ export class Engine {
   private handleRoomJoined(playerId: string, snapshot: RoomStateSnapshot): void {
     this.localPlayerId = playerId;
     this.latestSnapshot = snapshot;
+    this.store.updateSessionState({
+      wasInMatch: true,
+      lastMatch: {
+        type: 'multiplayer',
+        roomId: snapshot.roomId,
+        inviteCode: snapshot.inviteCode,
+        scope: this.network.scope,
+        hostUrl: this.network.serverUrl,
+        mapId: snapshot.mapId,
+        mode: snapshot.mode
+      }
+    });
 
     if (snapshot.phase === 'waiting') {
       this.enterLobby(snapshot);
@@ -729,7 +831,11 @@ export class Engine {
     this.ui.setLobbyState(snapshot, this.localPlayerId, this.activeLocalHostInfo, this.network.serverUrl);
   }
 
-  private startPractice(mapId: MapId, botCount: number): void {
+  private startPractice(
+    mapId: MapId,
+    botCount: number,
+    restoreSnap?: PracticeMatchSnapshot
+  ): void {
     this.clearMatchEntities();
     this.clearMenuWeaponPreview();
     if (this.menuPreviewRig) {
@@ -737,30 +843,57 @@ export class Engine {
       this.menuPreviewRig = null;
     }
 
+    const canRestore =
+      Boolean(restoreSnap) &&
+      restoreSnap!.mapId === mapId &&
+      restoreSnap!.timeRemaining > 1;
+
     this.appState = 'practice';
     this.paused = false;
     this.currentMap = MAPS[mapId];
     this.localTeam = 'alpha';
-    this.localHealth = 100;
+    this.localHealth = canRestore ? Math.max(1, restoreSnap!.health || 100) : 100;
     this.localAlive = true;
-    this.localKills = 0;
-    this.localDeaths = 0;
-    this.localScore = 0;
-    this.practiceAlphaScore = 0;
-    this.practiceBravoScore = 0;
-    this.practiceTimeRemaining = 300;
+    this.localKills = canRestore ? restoreSnap!.kills : 0;
+    this.localDeaths = canRestore ? restoreSnap!.deaths : 0;
+    this.localScore = canRestore ? restoreSnap!.score : 0;
+    this.practiceAlphaScore = canRestore ? restoreSnap!.alphaScore : 0;
+    this.practiceBravoScore = canRestore ? restoreSnap!.bravoScore : 0;
+    this.practiceTimeRemaining = canRestore ? restoreSnap!.timeRemaining : 300;
+    this.practiceSaveTimer = 0;
 
     this.sceneMgr.applyMapAtmosphere(this.currentMap);
     this.mapBuilder.build(this.currentMap);
 
     const spawn = this.currentMap.spawns.alpha[0];
-    this.physics.loadMap(this.currentMap, { x: spawn.x, y: 0, z: spawn.z });
-    this.player.reset({ x: spawn.x, y: 0, z: spawn.z }, -Math.PI / 2);
+    const startPos =
+      canRestore && restoreSnap!.alive
+        ? { ...restoreSnap!.position }
+        : { x: spawn.x, y: 0, z: spawn.z };
+    const startYaw = canRestore && restoreSnap!.alive ? restoreSnap!.yaw : -Math.PI / 2;
+
+    this.physics.loadMap(this.currentMap, startPos);
+    this.player.reset(startPos, startYaw);
+    if (canRestore && restoreSnap!.alive) {
+      this.player.pitch = restoreSnap!.pitch;
+      this.player.crouching = restoreSnap!.crouching;
+      this.player.prone = restoreSnap!.prone;
+    }
 
     this.weapons.setUpgrades(this.ui.getActiveWeaponUpgrades());
     this.weapons.setLoadout(this.store.prefs.loadout);
+    if (canRestore) {
+      this.weapons.restoreSnapshot({
+        activeSlot: restoreSnap!.activeSlot,
+        ammo: restoreSnap!.ammo
+      });
+      this.cameraCtrl.mode = restoreSnap!.cameraMode;
+    }
     this.spawnLocalRig();
+    this.syncCameraVisibility();
     this.bots.spawnBots(this.currentMap, botCount);
+
+    this.saveLiveMatchState();
 
     this.ui.setMenuVisible(false);
     this.hud.setVisible(true);
@@ -941,6 +1074,9 @@ export class Engine {
 
   private setPaused(paused: boolean): void {
     this.paused = paused;
+    if (paused) {
+      this.saveLiveMatchState();
+    }
     this.input.setEnabled(!paused);
     const isHostInMatch =
       this.appState === 'multiplayer' && this.latestSnapshot?.hostId === this.localPlayerId;
@@ -952,6 +1088,11 @@ export class Engine {
   }
 
   private returnToMenu(): void {
+    this.store.updateSessionState({
+      wasInMatch: false,
+      lastMatch: null,
+      activeMatchSnapshot: null
+    });
     if (this.appState === 'multiplayer' || this.appState === 'lobby') {
       this.network.leaveRoom();
     }
@@ -1217,6 +1358,11 @@ export class Engine {
 
   private updatePracticeTick(dt: number, now: number): void {
     this.practiceTimeRemaining = Math.max(0, this.practiceTimeRemaining - dt);
+    this.practiceSaveTimer += dt;
+    if (this.practiceSaveTimer >= 2.0) {
+      this.practiceSaveTimer = 0;
+      this.saveLiveMatchState();
+    }
     const botShots = this.bots.update(dt, this.currentMap, this.player.position, this.localAlive);
 
     for (const evt of botShots) {

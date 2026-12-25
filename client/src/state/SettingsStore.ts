@@ -4,15 +4,92 @@ import {
   sanitizeFullSettings,
   type AdvancedGraphicsSettings,
   type FullGameSettings,
+  type GameMode,
   type GraphicsPresetMode,
+  type MapId,
+  type NetworkScope,
   type ResolvedGraphicsTier,
   type SyncedUserSettings,
+  type UserProfile,
+  type WeaponId,
   type WeaponLoadout
 } from '@operation-strike/shared';
 
 const SETTINGS_KEY = 'opstrike_settings_v2';
 const LEGACY_SETTINGS_KEY = 'opstrike_settings_v1';
 const PROFILE_LOCAL_KEY = 'opstrike_local_profile_v1';
+const CACHED_PROFILE_KEY = 'opstrike_cached_profile_v1';
+const SESSION_STATE_KEY = 'opstrike_session_v1';
+
+export type LastMatchResume =
+  | {
+      type: 'practice';
+      mapId: MapId;
+      botCount: number;
+    }
+  | {
+      type: 'multiplayer';
+      roomId: string;
+      inviteCode?: string;
+      scope: NetworkScope;
+      hostUrl: string;
+      mapId: MapId;
+      mode: GameMode;
+    };
+
+export interface PracticeMatchSnapshot {
+  mapId: MapId;
+  botCount: number;
+  health: number;
+  alive: boolean;
+  kills: number;
+  deaths: number;
+  score: number;
+  alphaScore: number;
+  bravoScore: number;
+  timeRemaining: number;
+  position: { x: number; y: number; z: number };
+  yaw: number;
+  pitch: number;
+  crouching: boolean;
+  prone: boolean;
+  cameraMode: 'fps' | 'tps';
+  activeSlot: 0 | 1 | 2;
+  ammo: Record<string, { mag: number; reserve: number }>;
+  savedAt: number;
+}
+
+export interface SessionContinueState {
+  activeTab: string;
+  mpScreen: string;
+  charSubView: string;
+  settingsSubTab: string;
+  selectedMap: MapId;
+  selectedMode: GameMode;
+  practiceBots: number;
+  selectedShopChar: string;
+  selectedShopWeapon: WeaponId;
+  selectedGunsmithWeapon: WeaponId;
+  wasInMatch: boolean;
+  lastMatch: LastMatchResume | null;
+  activeMatchSnapshot: PracticeMatchSnapshot | null;
+}
+
+const DEFAULT_SESSION_STATE: SessionContinueState = {
+  activeTab: 'play',
+  mpScreen: 'hub',
+  charSubView: 'shop',
+  settingsSubTab: 'graphics',
+  selectedMap: 'military_base',
+  selectedMode: 'tdm',
+  practiceBots: 5,
+  selectedShopChar: 'vanguard',
+  selectedShopWeapon: 'assault_rifle',
+  selectedGunsmithWeapon: 'pistol',
+  wasInMatch: false,
+  lastMatch: null,
+  activeMatchSnapshot: null
+};
 
 export interface LocalPlayerPrefs {
   callsign: string;
@@ -261,6 +338,49 @@ export class SettingsStore {
       // ignore
     }
     this.notify();
+  }
+
+  getCachedProfile(): UserProfile | null {
+    try {
+      const raw = localStorage.getItem(CACHED_PROFILE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw) as UserProfile;
+    } catch {
+      return null;
+    }
+  }
+
+  setCachedProfile(profile: UserProfile | null): void {
+    try {
+      if (profile) {
+        localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(profile));
+      } else {
+        localStorage.removeItem(CACHED_PROFILE_KEY);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  getSessionState(): SessionContinueState {
+    try {
+      const raw = localStorage.getItem(SESSION_STATE_KEY);
+      if (raw) {
+        return { ...DEFAULT_SESSION_STATE, ...JSON.parse(raw) };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_SESSION_STATE };
+  }
+
+  updateSessionState(partial: Partial<SessionContinueState>): void {
+    try {
+      const next = { ...this.getSessionState(), ...partial };
+      localStorage.setItem(SESSION_STATE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
   }
 
   onChange(fn: () => void): () => void {

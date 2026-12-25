@@ -309,8 +309,10 @@ export class DatabaseService {
     try {
       const dir = path.dirname(this.localFilePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      const data = JSON.stringify(Array.from(this.localUsers.values()), null, 2);
-      fs.writeFileSync(this.localFilePath, data, 'utf-8');
+      const data = JSON.stringify(Array.from(this.localUsers.values()));
+      const tmpPath = `${this.localFilePath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmpPath, data, 'utf-8');
+      fs.renameSync(tmpPath, this.localFilePath);
     } catch (err) {
       console.warn('[DB] Failed to save local JSON db:', (err as Error).message);
     }

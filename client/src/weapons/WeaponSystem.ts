@@ -380,6 +380,36 @@ export class WeaponSystem {
     }
   }
 
+  exportSnapshot(): { activeSlot: 0 | 1 | 2; ammo: Record<string, { mag: number; reserve: number }> } {
+    const ammo: Record<string, { mag: number; reserve: number }> = {};
+    for (const id of this.slots) {
+      const st = this.ammoState[id];
+      if (st) ammo[id] = { mag: st.mag, reserve: st.reserve };
+    }
+    return { activeSlot: this.activeSlot, ammo };
+  }
+
+  restoreSnapshot(snap: {
+    activeSlot?: 0 | 1 | 2;
+    ammo?: Record<string, { mag: number; reserve: number }>;
+  }): void {
+    if (snap.ammo) {
+      for (const id of this.slots) {
+        const saved = snap.ammo[id];
+        if (saved && Number.isFinite(saved.mag) && Number.isFinite(saved.reserve)) {
+          this.ammoState[id] = {
+            mag: Math.max(0, Math.floor(saved.mag)),
+            reserve: Math.max(0, Math.floor(saved.reserve))
+          };
+        }
+      }
+    }
+    if (snap.activeSlot === 0 || snap.activeSlot === 1 || snap.activeSlot === 2) {
+      this.equipSlot(snap.activeSlot);
+    }
+    this.reloading = false;
+  }
+
   getActiveWeaponId(): WeaponId {
     return this.slots[this.activeSlot];
   }

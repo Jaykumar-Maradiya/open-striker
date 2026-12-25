@@ -206,9 +206,49 @@ export class UIManager {
       () => this.render()
     );
     this.loadInitialProfile();
+    this.restoreSessionState();
     this.init3DTiltInteractions();
     this.render();
     document.addEventListener('fullscreenchange', this.onFullscreenChange);
+  }
+
+  private restoreSessionState(): void {
+    const sess = this.store.getSessionState();
+    this.activeTab = sess.activeTab as MenuTab;
+    this.mpScreen = sess.mpScreen as MpScreen;
+    this.charSubView = sess.charSubView as typeof this.charSubView;
+    this.settingsPanel.activeTab = sess.settingsSubTab as typeof this.settingsPanel.activeTab;
+    if (sess.selectedMap && MAPS[sess.selectedMap]) this.selectedMap = sess.selectedMap;
+    if (sess.selectedMode) this.selectedMode = sess.selectedMode;
+    if (typeof sess.practiceBots === 'number') this.practiceBots = sess.practiceBots;
+    if (sess.selectedShopChar) this.selectedShopChar = sess.selectedShopChar;
+    if (sess.selectedShopWeapon && WEAPONS[sess.selectedShopWeapon]) {
+      this.selectedShopWeapon = sess.selectedShopWeapon;
+    }
+    if (sess.selectedGunsmithWeapon && WEAPONS[sess.selectedGunsmithWeapon]) {
+      this.selectedGunsmithWeapon = sess.selectedGunsmithWeapon;
+    }
+    if (this.store.prefs.token) {
+      const cached = this.store.getCachedProfile();
+      if (cached) {
+        this.profile = cached;
+      }
+    }
+  }
+
+  private persistSessionState(): void {
+    this.store.updateSessionState({
+      activeTab: this.activeTab,
+      mpScreen: this.mpScreen,
+      charSubView: this.charSubView,
+      settingsSubTab: this.settingsPanel.activeTab,
+      selectedMap: this.selectedMap,
+      selectedMode: this.selectedMode,
+      practiceBots: this.practiceBots,
+      selectedShopChar: this.selectedShopChar,
+      selectedShopWeapon: this.selectedShopWeapon,
+      selectedGunsmithWeapon: this.selectedGunsmithWeapon
+    });
   }
 
   private init3DTiltInteractions(): void {
@@ -296,6 +336,7 @@ export class UIManager {
     if (!this.store.prefs.token) return;
     try {
       this.profile = await this.api.getProfile(this.store.prefs.token);
+      this.store.setCachedProfile(this.profile);
       this.store.updatePrefs({
         callsign: this.profile.username,
         selectedCharacterId: this.profile.selectedCharacterId,
@@ -310,8 +351,14 @@ export class UIManager {
         this.selectedGunsmithWeapon = this.profile.inventory.ownedWeapons[0];
       }
       this.render();
-    } catch {
-      this.store.updatePrefs({ token: null });
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status === 401) {
+        this.profile = null;
+        this.store.setCachedProfile(null);
+        this.store.updatePrefs({ token: null });
+        this.render();
+      }
     }
   }
 
@@ -523,6 +570,7 @@ export class UIManager {
   }
 
   private render(): void {
+    this.persistSessionState();
     const prevScroll =
       this.root.querySelector('.lobby-shell')?.scrollTop ??
       this.root.querySelector('.menu-content')?.scrollTop ??
@@ -675,11 +723,33 @@ export class UIManager {
   private renderPlayTab(): string {
     const activeChar =
       CHARACTERS.find((c) => c.id === this.store.prefs.selectedCharacterId) || CHARACTERS[0];
+    const lastMatch = this.store.getSessionState().lastMatch;
+    const continueBanner = lastMatch
+      ? `
+        <div class="panel" style="border-color:rgba(230,162,60,0.65);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <div style="font-size:11px;letter-spacing:1.4px;color:var(--amber);font-weight:800;">CONTINUE LAST SESSION</div>
+            <div style="font-size:14px;color:#eef1ea;margin-top:2px;">
+              ${
+                lastMatch.type === 'practice'
+                  ? `AI Practice • ${MAPS[lastMatch.mapId]?.name ?? lastMatch.mapId} • ${lastMatch.botCount} Bots`
+                  : `${lastMatch.scope === 'local' ? 'Local LAN' : 'Online'} Match • ${MAPS[lastMatch.mapId]?.name ?? lastMatch.mapId}${lastMatch.inviteCode ? ` • Code: ${lastMatch.inviteCode}` : ''}`
+              }
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btn-continue-match" class="btn btn-primary" type="button">Continue</button>
+            <button id="btn-dismiss-continue" class="btn btn-sm" type="button">Dismiss</button>
+          </div>
+        </div>
+      `
+      : '';
     return `
       <div class="section-header">
         <h2>Deploy to Combat</h2>
         <p>Operator: ${this.store.prefs.callsign} • ${activeChar.callsign} • ${WEAPONS[this.store.prefs.loadout.primary].name}</p>
       </div>
+      ${continueBanner}
 
       <div class="panel">
         <div class="btn-row" style="margin-bottom:14px;">
@@ -3167,6 +3237,23 @@ export class UIManager {
       });
     });
 
+    this.root.querySelector('#btn-continue-match')?.addEventListener('click', () => {
+      const lm = this.store.getSessionState().lastMatch;
+      if (!lm) return;
+      if (lm.type === 'practice') {
+        this.actions.onStartPractice(lm.mapId, lm.botCount);
+      } else if (lm.scope === 'local') {
+        this.actions.onJoinLocalHost(lm.hostUrl, lm.inviteCode || lm.roomId, Boolean(lm.inviteCode));
+      } else {
+        this.actions.onJoinOnlineRoom(lm.roomId, lm.inviteCode);
+      }
+    });
+
+    this.root.querySelector('#btn-dismiss-continue')?.addEventListener('click', () => {
+      this.store.updateSessionState({ lastMatch: null });
+      this.render();
+    });
+
     this.root.querySelector('#btn-deploy-now')?.addEventListener('click', () => {
       this.actions.onPlayClickSound();
       if (this.selectedMode === 'practice' || !this.serverOnline) {
@@ -3235,6 +3322,7 @@ export class UIManager {
       try {
         const res = await this.api.login(u, p);
         this.profile = res.profile;
+        this.store.setCachedProfile(res.profile);
         this.store.updatePrefs({
           token: res.token,
           callsign: res.profile.username,
@@ -3256,6 +3344,7 @@ export class UIManager {
       try {
         const res = await this.api.register(u, p);
         this.profile = res.profile;
+        this.store.setCachedProfile(res.profile);
         this.store.updatePrefs({
           token: res.token,
           callsign: res.profile.username,
@@ -3272,6 +3361,7 @@ export class UIManager {
 
     this.root.querySelector('#btn-logout')?.addEventListener('click', () => {
       this.profile = null;
+      this.store.setCachedProfile(null);
       this.store.updatePrefs({ token: null });
       this.showNotice('Signed out.');
     });

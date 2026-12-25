@@ -19,16 +19,79 @@ export interface SoldierRig {
   head: THREE.Group;
   leftArm: THREE.Group;
   rightArm: THREE.Group;
+  leftElbow: THREE.Group;
+  rightElbow: THREE.Group;
   leftLeg: THREE.Group;
   rightLeg: THREE.Group;
+  leftKnee: THREE.Group;
+  rightKnee: THREE.Group;
+  leftAnkle: THREE.Group;
+  rightAnkle: THREE.Group;
   weaponMount: THREE.Group;
   currentWeaponId: WeaponId;
   mixer?: THREE.AnimationMixer;
   animTime: number;
+  animBlend: {
+    speed: number;
+    sprint: number;
+    crouch: number;
+    jump: number;
+    aim: number;
+    landImpulse: number;
+    wasAirborne: boolean;
+    prevRootYaw: number;
+    turnBank: number;
+  };
   nameSprite?: THREE.Sprite;
 }
 
 const gltfLoader = new GLTFLoader();
+
+// Cached static materials & geometries shared across all soldiers/bots to eliminate spawn stutters
+const SHARED_MATS = {
+  hair: new THREE.MeshStandardMaterial({ color: '#272421', roughness: 0.78 }),
+  eyeWhite: new THREE.MeshStandardMaterial({ color: '#f4f6f4', roughness: 0.25 }),
+  iris: new THREE.MeshStandardMaterial({ color: '#4d331f', roughness: 0.2 }),
+  pupil: new THREE.MeshBasicMaterial({ color: '#111214' }),
+  catchlight: new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+  sole: new THREE.MeshStandardMaterial({ color: '#1b1e1c', roughness: 0.9 }),
+  mouth: new THREE.MeshStandardMaterial({ color: '#9c5a49', roughness: 0.7 }),
+  teamAlpha: new THREE.MeshBasicMaterial({ color: '#3da6ff' }),
+  teamBravo: new THREE.MeshBasicMaterial({ color: '#ff5544' })
+};
+
+const SHARED_GEOS = {
+  neck: new THREE.CylinderGeometry(0.056, 0.068, 0.11, 10),
+  skull: new THREE.SphereGeometry(0.148, 16, 12),
+  ear: new THREE.SphereGeometry(0.032, 8, 6),
+  nose: new THREE.SphereGeometry(0.022, 8, 6),
+  mouth: new THREE.BoxGeometry(0.044, 0.01, 0.012),
+  eyeSclera: new THREE.SphereGeometry(0.026, 10, 8),
+  iris: new THREE.SphereGeometry(0.017, 8, 6),
+  pupil: new THREE.SphereGeometry(0.009, 6, 6),
+  catchlight: new THREE.SphereGeometry(0.004, 5, 5),
+  brow: new THREE.CapsuleGeometry(0.007, 0.036, 4, 5),
+  hairCap: new THREE.SphereGeometry(0.153, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
+  bang: new THREE.ConeGeometry(0.032, 0.075, 6),
+  scarf: new THREE.TorusGeometry(0.115, 0.042, 8, 14),
+  goggleFrame: new THREE.CylinderGeometry(0.044, 0.046, 0.036, 12),
+  goggleLens: new THREE.SphereGeometry(0.037, 10, 8),
+  goggleBridge: new THREE.BoxGeometry(0.04, 0.018, 0.025),
+  earCup: new THREE.CylinderGeometry(0.052, 0.056, 0.045, 10),
+  shoulderJoint: new THREE.SphereGeometry(0.075, 10, 8),
+  armShaft: new THREE.CapsuleGeometry(0.054, 0.14, 6, 10),
+  forearmShaft: new THREE.CapsuleGeometry(0.048, 0.13, 6, 10),
+  elbowJoint: new THREE.SphereGeometry(0.052, 8, 6),
+  cuff: new THREE.TorusGeometry(0.054, 0.016, 6, 10),
+  glove: new THREE.SphereGeometry(0.056, 10, 8),
+  thigh: new THREE.CapsuleGeometry(0.074, 0.25, 6, 10),
+  shin: new THREE.CapsuleGeometry(0.064, 0.22, 6, 10),
+  kneePad: new THREE.SphereGeometry(0.056, 8, 6),
+  bootShaft: new THREE.CylinderGeometry(0.074, 0.08, 0.2, 10),
+  bootToe: new THREE.SphereGeometry(0.082, 10, 8),
+  bootSole: new THREE.CylinderGeometry(0.088, 0.092, 0.042, 10),
+  teamBand: new THREE.TorusGeometry(0.064, 0.014, 6, 12)
+};
 
 function createNameplateSprite(name: string, team: Team): THREE.Sprite {
   const canvas = document.createElement('canvas');
@@ -148,12 +211,12 @@ export function createSoldierRig(
   const skinMat = new THREE.MeshStandardMaterial({ color: cfg.colors.skin, roughness: 0.62, metalness: 0.02 });
   const gloveMat = new THREE.MeshStandardMaterial({ color: glovesColor, roughness: 0.72, metalness: 0.08 });
   const bootMat = new THREE.MeshStandardMaterial({ color: bootsColor, roughness: 0.75, metalness: 0.1 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: '#272421', roughness: 0.78 });
-  const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: '#f4f6f4', roughness: 0.25 });
-  const irisMat = new THREE.MeshStandardMaterial({ color: '#4d331f', roughness: 0.2 });
-  const pupilMat = new THREE.MeshBasicMaterial({ color: '#111214' });
-  const catchlightMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-  const soleMat = new THREE.MeshStandardMaterial({ color: '#1b1e1c', roughness: 0.9 });
+  const hairMat = SHARED_MATS.hair;
+  const eyeWhiteMat = SHARED_MATS.eyeWhite;
+  const irisMat = SHARED_MATS.iris;
+  const pupilMat = SHARED_MATS.pupil;
+  const catchlightMat = SHARED_MATS.catchlight;
+  const soleMat = SHARED_MATS.sole;
   const lensMat = new THREE.MeshStandardMaterial({
     color: visorColor,
     emissive: cfg.helmetStyle === 'cyber' ? visorColor : '#2a6f7a',
@@ -216,7 +279,7 @@ export function createSoldierRig(
   torso.add(zipper);
 
   // Tactical scarf / collar around neck
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.042, 10, 18), accentMat);
+  const scarf = new THREE.Mesh(SHARED_GEOS.scarf, accentMat);
   scarf.rotation.x = Math.PI / 2;
   scarf.position.set(0, 0.56, -0.005);
   scarf.castShadow = true;
@@ -325,18 +388,18 @@ export function createSoldierRig(
   head.position.set(0, 0.6, 0);
   torso.add(head);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.068, 0.11, 12), skinMat);
+  const neck = new THREE.Mesh(SHARED_GEOS.neck, skinMat);
   neck.position.set(0, 0.03, 0);
   head.add(neck);
 
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.148, 20, 16), skinMat);
+  const skull = new THREE.Mesh(SHARED_GEOS.skull, skinMat);
   skull.scale.set(0.95, 1.06, 1.0);
   skull.position.set(0, 0.17, 0);
   skull.castShadow = true;
   head.add(skull);
 
   // Ears
-  const earL = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), skinMat);
+  const earL = new THREE.Mesh(SHARED_GEOS.ear, skinMat);
   earL.scale.set(0.55, 1.15, 0.8);
   earL.position.set(-0.142, 0.16, 0.01);
   head.add(earL);
@@ -345,56 +408,50 @@ export function createSoldierRig(
   head.add(earR);
 
   // Sculpted nose & subtle mouth
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 8), skinMat);
+  const nose = new THREE.Mesh(SHARED_GEOS.nose, skinMat);
   nose.scale.set(0.9, 1.1, 1.15);
   nose.position.set(0, 0.155, -0.146);
   head.add(nose);
 
-  const mouth = new THREE.Mesh(
-    new THREE.BoxGeometry(0.044, 0.01, 0.012),
-    new THREE.MeshStandardMaterial({ color: '#9c5a49', roughness: 0.7 })
-  );
+  const mouth = new THREE.Mesh(SHARED_GEOS.mouth, SHARED_MATS.mouth);
   mouth.position.set(0, 0.105, -0.136);
   head.add(mouth);
 
   // Expressive eyes (sclera + iris + pupil + catchlight) & eyebrows
   for (const side of [-1, 1]) {
     const ex = side * 0.052;
-    const eyeSclera = new THREE.Mesh(new THREE.SphereGeometry(0.026, 12, 10), eyeWhiteMat);
+    const eyeSclera = new THREE.Mesh(SHARED_GEOS.eyeSclera, eyeWhiteMat);
     eyeSclera.scale.set(1.05, 1.0, 0.55);
     eyeSclera.position.set(ex, 0.185, -0.132);
     head.add(eyeSclera);
 
-    const iris = new THREE.Mesh(new THREE.SphereGeometry(0.017, 10, 8), irisMat);
+    const iris = new THREE.Mesh(SHARED_GEOS.iris, irisMat);
     iris.scale.set(1, 1, 0.5);
     iris.position.set(ex, 0.185, -0.14);
     head.add(iris);
 
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.009, 8, 8), pupilMat);
+    const pupil = new THREE.Mesh(SHARED_GEOS.pupil, pupilMat);
     pupil.scale.set(1, 1, 0.5);
     pupil.position.set(ex, 0.185, -0.145);
     head.add(pupil);
 
-    const catchlight = new THREE.Mesh(new THREE.SphereGeometry(0.004, 6, 6), catchlightMat);
+    const catchlight = new THREE.Mesh(SHARED_GEOS.catchlight, catchlightMat);
     catchlight.position.set(ex + 0.006, 0.192, -0.148);
     head.add(catchlight);
 
-    const brow = new THREE.Mesh(new THREE.CapsuleGeometry(0.007, 0.036, 4, 6), hairMat);
+    const brow = new THREE.Mesh(SHARED_GEOS.brow, hairMat);
     brow.rotation.z = Math.PI / 2 + side * 0.1;
     brow.position.set(ex, 0.222, -0.136);
     head.add(brow);
   }
 
   // Sculpted hair cap + front bangs
-  const hairCap = new THREE.Mesh(
-    new THREE.SphereGeometry(0.153, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
-    hairMat
-  );
+  const hairCap = new THREE.Mesh(SHARED_GEOS.hairCap, hairMat);
   hairCap.position.set(0, 0.185, 0.012);
   hairCap.rotation.x = 0.25;
   head.add(hairCap);
   for (let b = -1; b <= 1; b++) {
-    const bang = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.075, 8), hairMat);
+    const bang = new THREE.Mesh(SHARED_GEOS.bang, hairMat);
     bang.position.set(b * 0.042, 0.255, -0.125);
     bang.rotation.x = Math.PI * 0.72;
     bang.rotation.z = -b * 0.22;
@@ -422,17 +479,17 @@ export function createSoldierRig(
     const goggleY = effectiveHelmetStyle === 'balaclava' ? 0.19 : 0.27;
     const goggleZ = effectiveHelmetStyle === 'balaclava' ? -0.135 : -0.115;
     for (const side of [-1, 1]) {
-      const frame = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.046, 0.036, 16), gloveMat);
+      const frame = new THREE.Mesh(SHARED_GEOS.goggleFrame, gloveMat);
       frame.rotation.x = Math.PI / 2;
       frame.position.set(side * 0.052, goggleY, goggleZ);
       head.add(frame);
 
-      const lens = new THREE.Mesh(new THREE.SphereGeometry(0.037, 14, 10), lensMat);
+      const lens = new THREE.Mesh(SHARED_GEOS.goggleLens, lensMat);
       lens.scale.set(1, 1, 0.45);
       lens.position.set(side * 0.052, goggleY, goggleZ - 0.012);
       head.add(lens);
     }
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.018, 0.025), gloveMat);
+    const bridge = new THREE.Mesh(SHARED_GEOS.goggleBridge, gloveMat);
     bridge.position.set(0, goggleY, goggleZ);
     head.add(bridge);
   }
@@ -442,7 +499,7 @@ export function createSoldierRig(
     ? new THREE.MeshStandardMaterial({ color: headgearItem.colorHex, roughness: 0.45, metalness: 0.3 })
     : gloveMat;
   for (const side of [-1, 1]) {
-    const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.056, 0.045, 14), earCupMat);
+    const cup = new THREE.Mesh(SHARED_GEOS.earCup, earCupMat);
     cup.rotation.z = Math.PI / 2;
     cup.position.set(side * 0.158, 0.17, 0.008);
     head.add(cup);
@@ -526,36 +583,48 @@ export function createSoldierRig(
     }
   }
 
-  // Sculpted Arms + Cuffs + Gloves (Capsules + Spheres)
-  const buildArm = (side: -1 | 1): THREE.Group => {
+  // Sculpted Articulated Arms (Shoulder -> Upper Arm -> Elbow -> Forearm -> Cuff -> Glove)
+  const buildArm = (side: -1 | 1): { arm: THREE.Group; elbow: THREE.Group } => {
     const arm = new THREE.Group();
     arm.position.set(side * (chestW / 2 + 0.075), 0.49, 0);
     torso.add(arm);
 
-    const shoulderJoint = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), uniformMat);
+    const shoulderJoint = new THREE.Mesh(SHARED_GEOS.shoulderJoint, uniformMat);
     shoulderJoint.castShadow = true;
     arm.add(shoulderJoint);
 
-    const armShaft = new THREE.Mesh(new THREE.CapsuleGeometry(0.056, 0.25, 8, 12), uniformMat);
-    armShaft.position.y = -0.18;
-    armShaft.castShadow = true;
-    arm.add(armShaft);
+    const upperArm = new THREE.Mesh(SHARED_GEOS.armShaft, uniformMat);
+    upperArm.position.y = -0.11;
+    upperArm.castShadow = true;
+    arm.add(upperArm);
 
-    const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.018, 8, 14), accentMat);
+    const elbow = new THREE.Group();
+    elbow.position.set(0, -0.22, 0);
+    arm.add(elbow);
+
+    const elbowJoint = new THREE.Mesh(SHARED_GEOS.elbowJoint, uniformMat);
+    elbow.add(elbowJoint);
+
+    const forearm = new THREE.Mesh(SHARED_GEOS.forearmShaft, uniformMat);
+    forearm.position.y = -0.09;
+    forearm.castShadow = true;
+    elbow.add(forearm);
+
+    const cuff = new THREE.Mesh(SHARED_GEOS.cuff, accentMat);
     cuff.rotation.x = Math.PI / 2;
-    cuff.position.y = -0.33;
-    arm.add(cuff);
+    cuff.position.y = -0.15;
+    elbow.add(cuff);
 
-    const glove = new THREE.Mesh(new THREE.SphereGeometry(0.058, 12, 10), gloveMat);
+    const glove = new THREE.Mesh(SHARED_GEOS.glove, gloveMat);
     glove.scale.set(0.95, 1.25, 1.05);
-    glove.position.y = -0.41;
-    arm.add(glove);
+    glove.position.y = -0.21;
+    elbow.add(glove);
 
-    return arm;
+    return { arm, elbow };
   };
 
-  const leftArm = buildArm(-1);
-  const rightArm = buildArm(1);
+  const { arm: leftArm, elbow: leftElbow } = buildArm(-1);
+  const { arm: rightArm, elbow: rightElbow } = buildArm(1);
 
   if (cfg.hasShoulderPad || shoulderItem || appearanceTier >= 4) {
     const padMat = shoulderItem
@@ -586,64 +655,72 @@ export function createSoldierRig(
     leftArm.add(patch);
   }
 
-  // Weapon mount attached to right arm
+  // Weapon mount attached to right forearm/hand
   const weaponMount = new THREE.Group();
-  weaponMount.position.set(-0.04, -0.34, -0.24);
+  weaponMount.position.set(-0.04, -0.16, -0.22);
   weaponMount.rotation.x = Math.PI / 2;
   weaponMount.add(buildWeaponMesh(weaponId));
-  rightArm.add(weaponMount);
+  rightElbow.add(weaponMount);
 
-  // Sculpted Legs + Knee Guards + Chunky Tactical Boots
-  const buildLeg = (side: -1 | 1): THREE.Group => {
+  // Sculpted Articulated Legs (Hip -> Thigh -> Knee -> Shin -> Ankle -> Boot)
+  const buildLeg = (side: -1 | 1): { leg: THREE.Group; knee: THREE.Group; ankle: THREE.Group } => {
     const leg = new THREE.Group();
     leg.position.set(side * 0.125, 0.88, 0);
     root.add(leg);
 
-    const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.074, 0.28, 8, 12), uniformMat);
-    thigh.position.y = -0.22;
+    const thigh = new THREE.Mesh(SHARED_GEOS.thigh, uniformMat);
+    thigh.position.y = -0.2;
     thigh.castShadow = true;
     leg.add(thigh);
 
-    const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.064, 0.24, 8, 12), uniformMat);
-    shin.position.y = -0.51;
-    shin.castShadow = true;
-    leg.add(shin);
+    const knee = new THREE.Group();
+    knee.position.set(0, -0.39, 0);
+    leg.add(knee);
 
     // Sculpted knee pad
-    const kneePad = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 8), accentMat);
+    const kneePad = new THREE.Mesh(SHARED_GEOS.kneePad, accentMat);
     kneePad.scale.set(1.05, 1.15, 0.6);
-    kneePad.position.set(0, -0.39, -0.055);
-    leg.add(kneePad);
+    kneePad.position.set(0, 0, -0.055);
+    knee.add(kneePad);
+
+    const shin = new THREE.Mesh(SHARED_GEOS.shin, uniformMat);
+    shin.position.y = -0.14;
+    shin.castShadow = true;
+    knee.add(shin);
+
+    const ankle = new THREE.Group();
+    ankle.position.set(0, -0.32, 0);
+    knee.add(ankle);
 
     // Chunky tactical boot
-    const bootShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.074, 0.08, 0.2, 14), bootMat);
-    bootShaft.position.set(0, -0.71, 0);
+    const bootShaft = new THREE.Mesh(SHARED_GEOS.bootShaft, bootMat);
+    bootShaft.position.set(0, -0.01, 0);
     bootShaft.castShadow = true;
-    leg.add(bootShaft);
+    ankle.add(bootShaft);
 
-    const bootToe = new THREE.Mesh(new THREE.SphereGeometry(0.082, 12, 10), bootMat);
+    const bootToe = new THREE.Mesh(SHARED_GEOS.bootToe, bootMat);
     bootToe.scale.set(0.98, 0.72, 1.45);
-    bootToe.position.set(0, -0.81, -0.045);
+    bootToe.position.set(0, -0.1, -0.045);
     bootToe.castShadow = true;
-    leg.add(bootToe);
+    ankle.add(bootToe);
 
-    const bootSole = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.092, 0.042, 14), soleMat);
+    const bootSole = new THREE.Mesh(SHARED_GEOS.bootSole, soleMat);
     bootSole.scale.set(0.98, 1, 1.42);
-    bootSole.position.set(0, -0.855, -0.04);
-    leg.add(bootSole);
+    bootSole.position.set(0, -0.145, -0.04);
+    ankle.add(bootSole);
 
-    return leg;
+    return { leg, knee, ankle };
   };
 
-  const leftLeg = buildLeg(-1);
-  const rightLeg = buildLeg(1);
+  const { leg: leftLeg, knee: leftKnee, ankle: leftAnkle } = buildLeg(-1);
+  const { leg: rightLeg, knee: rightKnee, ankle: rightAnkle } = buildLeg(1);
 
   // Team shoulder armband
   if (team !== 'none') {
-    const bandMat = new THREE.MeshBasicMaterial({
-      color: team === 'alpha' ? '#3da6ff' : '#ff5544'
-    });
-    const band = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.014, 8, 14), bandMat);
+    const band = new THREE.Mesh(
+      SHARED_GEOS.teamBand,
+      team === 'alpha' ? SHARED_MATS.teamAlpha : SHARED_MATS.teamBravo
+    );
     band.rotation.x = Math.PI / 2;
     band.position.y = -0.22;
     leftArm.add(band);
@@ -663,11 +740,28 @@ export function createSoldierRig(
     head,
     leftArm,
     rightArm,
+    leftElbow,
+    rightElbow,
     leftLeg,
     rightLeg,
+    leftKnee,
+    rightKnee,
+    leftAnkle,
+    rightAnkle,
     weaponMount,
     currentWeaponId: weaponId,
     animTime: Math.random() * 10,
+    animBlend: {
+      speed: 0,
+      sprint: 0,
+      crouch: 0,
+      jump: 0,
+      aim: 0,
+      landImpulse: 0,
+      wasAirborne: false,
+      prevRootYaw: 0,
+      turnBank: 0
+    },
     nameSprite
   };
 
@@ -722,72 +816,208 @@ export function updateSoldierAnimation(
     rig.mixer.update(dt);
   }
 
-  const lerp = Math.min(1, dt * 12);
+  const safeDt = Math.min(0.05, Math.max(0.001, dt));
+  const smooth = (rate: number) => 1 - Math.exp(-rate * safeDt);
+  const blend = rig.animBlend;
 
   if (state === 'dead') {
-    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, -Math.PI / 2, lerp);
-    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.25, lerp);
+    const k = smooth(10);
+    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, -Math.PI / 2, k);
+    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.25, k);
+    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.15, k);
+    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.2, k);
     return;
   }
 
   if (state === 'prone') {
-    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, -Math.PI * 0.42, lerp);
-    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.34, lerp);
-    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, 0.75 + pitch * 0.3, lerp);
+    const k = smooth(10);
+    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, -Math.PI * 0.42, k);
+    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.34, k);
+    rig.torso.rotation.set(0, 0, 0);
+    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, 0.75 + pitch * 0.3, k);
+    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.1, k);
+    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.1, k);
     return;
   }
 
-  rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, 0, lerp);
+  rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, 0, smooth(12));
 
   if (state === 'victory') {
-    rig.animTime += dt * 3.0;
+    const k = smooth(10);
+    rig.animTime += safeDt * 3.0;
     rig.torso.position.y = THREE.MathUtils.lerp(
       rig.torso.position.y,
       0.88 + Math.abs(Math.sin(rig.animTime)) * 0.03,
-      lerp
+      k
     );
-    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 2.45, lerp);
-    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, 0.25, lerp);
-    rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 1.95, lerp);
-    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, -0.12, lerp);
-    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, 0.12, lerp);
-    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, -0.1, lerp);
+    rig.torso.rotation.set(0, 0, 0);
+    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 2.45, k);
+    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, 0.25, k);
+    rig.leftElbow.rotation.x = THREE.MathUtils.lerp(rig.leftElbow.rotation.x, 0.35, k);
+    rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 1.95, k);
+    rig.rightElbow.rotation.x = THREE.MathUtils.lerp(rig.rightElbow.rotation.x, 0.35, k);
+    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, -0.12, k);
+    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, 0.12, k);
+    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.08, k);
+    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.08, k);
+    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, -0.1, k);
     return;
   }
 
-  const isMoving = state === 'walk' || state === 'sprint';
-  const freq = state === 'sprint' ? 11.5 : 7.5;
-  const amp = state === 'sprint' ? 0.72 : state === 'walk' ? 0.45 : 0;
+  // Smooth state factor blending (eliminates instant snapping between Idle -> Walk -> Sprint -> Jump -> Land)
+  const targetSpeed = state === 'sprint' ? 1.0 : state === 'walk' ? 0.58 : 0.0;
+  const targetSprint = state === 'sprint' ? 1.0 : 0.0;
+  const targetCrouch = state === 'crouch' ? 1.0 : 0.0;
+  const targetJump = state === 'jump' ? 1.0 : 0.0;
+  const targetAim = aiming ? 1.0 : 0.0;
 
-  if (isMoving) {
-    rig.animTime += dt * freq;
-  } else {
-    rig.animTime += dt * 1.6;
-  }
-
-  const swing = isMoving ? Math.sin(rig.animTime) * amp : 0;
-
-  // Legs
   if (state === 'jump') {
-    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, 0.35, lerp);
-    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, -0.35, lerp);
-  } else {
-    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, swing, lerp);
-    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, -swing, lerp);
+    blend.wasAirborne = true;
+  } else if (blend.wasAirborne) {
+    blend.wasAirborne = false;
+    blend.landImpulse = 1.0;
   }
+  blend.landImpulse = THREE.MathUtils.lerp(blend.landImpulse, 0, smooth(9));
 
-  // Crouch posture + subtle idle breathing
-  const idleBreath = !isMoving && state !== 'jump' ? Math.sin(rig.animTime * 1.4) * 0.014 : 0;
-  const targetTorsoY =
-    state === 'crouch'
-      ? 0.62
-      : 0.88 + (isMoving ? Math.abs(Math.sin(rig.animTime)) * 0.04 : idleBreath);
-  rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, targetTorsoY, lerp);
+  blend.speed = THREE.MathUtils.lerp(blend.speed, targetSpeed, smooth(9));
+  blend.sprint = THREE.MathUtils.lerp(blend.sprint, targetSprint, smooth(7.5));
+  blend.crouch = THREE.MathUtils.lerp(blend.crouch, targetCrouch, smooth(10));
+  blend.jump = THREE.MathUtils.lerp(blend.jump, targetJump, smooth(12));
+  blend.aim = THREE.MathUtils.lerp(blend.aim, targetAim, smooth(14));
 
-  // Arms aiming weapon forward
-  const aimAngleX = (aiming ? 1.48 : 1.25) + pitch * 0.65;
-  rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, aimAngleX, lerp);
-  rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, aimAngleX - 0.12, lerp);
-  rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.28, lerp);
-  rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, pitch * 0.5, lerp);
+  // Subtle banking lean when turning while running
+  let yawDelta = rig.root.rotation.y - blend.prevRootYaw;
+  while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+  while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+  blend.prevRootYaw = rig.root.rotation.y;
+  const targetTurnBank = THREE.MathUtils.clamp(yawDelta / safeDt, -6, 6) * 0.022 * blend.speed;
+  blend.turnBank = THREE.MathUtils.lerp(blend.turnBank, targetTurnBank, smooth(8));
+
+  // Advance gait phase smoothly proportional to blended movement speed
+  const cycleRate = THREE.MathUtils.lerp(1.6, THREE.MathUtils.lerp(7.6, 11.4, blend.sprint), blend.speed);
+  rig.animTime += safeDt * cycleRate;
+
+  const phaseL = rig.animTime;
+  const phaseR = rig.animTime + Math.PI;
+  const strideAmp = THREE.MathUtils.lerp(0.0, THREE.MathUtils.lerp(0.48, 0.84, blend.sprint), blend.speed);
+
+  // Helper to compute realistic human leg kinematics (hip, knee bend, ankle push-off/heel-strike)
+  const computeLegPose = (ph: number) => {
+    const s = Math.sin(ph);
+    const c = Math.cos(ph);
+    // Asymmetric stride: slightly stronger forward knee drive than back extension
+    const hipX = (s >= 0 ? s * 1.08 : s * 0.86) * strideAmp;
+    // Knee bends backward (negative X) mainly during swing-forward & push-off recovery
+    const swingLift = Math.max(0, c);
+    const stanceFlex = Math.max(0, -s) * 0.32;
+    const kneeBend =
+      -(0.08 * blend.speed + (swingLift * (0.68 + 0.52 * blend.sprint) + stanceFlex) * blend.speed);
+    // Ankle dorsiflexion on heel strike, plantarflexion on toe-off
+    const ankleX = (-c * 0.24 + s * 0.14) * blend.speed;
+    return { hipX, kneeBend, ankleX };
+  };
+
+  const legL = computeLegPose(phaseL);
+  const legR = computeLegPose(phaseR);
+
+  // Blend in jump & crouch leg postures
+  const jumpHipL = 0.48;
+  const jumpHipR = -0.26;
+  const jumpKneeL = -0.78;
+  const jumpKneeR = -0.35;
+  const crouchHip = 0.55 * blend.crouch;
+  const crouchKnee = -0.95 * blend.crouch;
+  const landKnee = -0.36 * blend.landImpulse;
+
+  const kPose = smooth(18);
+  rig.leftLeg.rotation.x = THREE.MathUtils.lerp(
+    rig.leftLeg.rotation.x,
+    THREE.MathUtils.lerp(legL.hipX + crouchHip, jumpHipL, blend.jump),
+    kPose
+  );
+  rig.rightLeg.rotation.x = THREE.MathUtils.lerp(
+    rig.rightLeg.rotation.x,
+    THREE.MathUtils.lerp(legR.hipX + crouchHip, jumpHipR, blend.jump),
+    kPose
+  );
+  rig.leftKnee.rotation.x = THREE.MathUtils.lerp(
+    rig.leftKnee.rotation.x,
+    THREE.MathUtils.lerp(legL.kneeBend + crouchKnee + landKnee, jumpKneeL, blend.jump),
+    kPose
+  );
+  rig.rightKnee.rotation.x = THREE.MathUtils.lerp(
+    rig.rightKnee.rotation.x,
+    THREE.MathUtils.lerp(legR.kneeBend + crouchKnee + landKnee, jumpKneeR, blend.jump),
+    kPose
+  );
+  rig.leftAnkle.rotation.x = THREE.MathUtils.lerp(
+    rig.leftAnkle.rotation.x,
+    THREE.MathUtils.lerp(legL.ankleX + 0.35 * blend.crouch, -0.25, blend.jump),
+    kPose
+  );
+  rig.rightAnkle.rotation.x = THREE.MathUtils.lerp(
+    rig.rightAnkle.rotation.x,
+    THREE.MathUtils.lerp(legR.ankleX + 0.35 * blend.crouch, -0.15, blend.jump),
+    kPose
+  );
+
+  // Double-frequency vertical body bounce + hip drop + landing compression
+  const idleBreath = Math.sin(rig.animTime * 1.1) * 0.01 * (1 - blend.speed);
+  const runBounce = (-Math.cos(rig.animTime * 2) * 0.036 + 0.015) * blend.speed * (0.65 + 0.45 * blend.sprint);
+  const hipBaseY = 0.88 - 0.25 * blend.crouch - 0.07 * blend.landImpulse + 0.04 * blend.jump;
+  const targetTorsoY = hipBaseY + runBounce + idleBreath;
+  rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, targetTorsoY, kPose);
+
+  // Keep leg hip anchors synced with crouch/landing height so feet stay grounded
+  const targetLegY = 0.88 - 0.25 * blend.crouch - 0.07 * blend.landImpulse + runBounce * 0.55;
+  rig.leftLeg.position.y = THREE.MathUtils.lerp(rig.leftLeg.position.y, targetLegY, kPose);
+  rig.rightLeg.position.y = THREE.MathUtils.lerp(rig.rightLeg.position.y, targetLegY, kPose);
+
+  // Natural forward lean, subtle counter-rotation (spine twist), and weight-shift sway
+  const forwardLean = -(0.04 * blend.speed + 0.14 * blend.sprint + 0.16 * blend.crouch);
+  const spineTwist = Math.sin(rig.animTime) * 0.09 * blend.speed * (1 - 0.55 * blend.aim);
+  const weightSway = Math.cos(rig.animTime) * 0.032 * blend.speed + blend.turnBank;
+  rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, forwardLean, kPose);
+  rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, spineTwist, kPose);
+  rig.torso.rotation.z = THREE.MathUtils.lerp(rig.torso.rotation.z, weightSway, kPose);
+
+  // Head counter-stabilizes against torso lean and twist to keep gaze steady
+  rig.head.rotation.x = THREE.MathUtils.lerp(
+    rig.head.rotation.x,
+    pitch * 0.5 - forwardLean * 0.65,
+    kPose
+  );
+  rig.head.rotation.y = THREE.MathUtils.lerp(rig.head.rotation.y, -spineTwist * 0.75, kPose);
+  rig.head.rotation.z = THREE.MathUtils.lerp(rig.head.rotation.z, -weightSway * 0.5, kPose);
+
+  // Arms: blend between natural opposite-leg running swing (when sprinting un-aimed) and tactical weapon ready/ADS
+  const readyShoulderR = (aiming ? 1.05 : 0.72) + pitch * 0.55;
+  const readyElbowR = aiming ? 0.52 : 0.58;
+  const readyShoulderL = (aiming ? 0.98 : 0.66) + pitch * 0.55;
+  const readyElbowL = 0.62;
+
+  const swingWeight = blend.sprint * (1 - blend.aim);
+  const sprintSwingL = Math.sin(phaseR) * 0.72 * blend.speed;
+  const sprintSwingR = Math.sin(phaseL) * 0.55 * blend.speed;
+  const strideMicroBob = Math.sin(phaseR) * 0.06 * blend.speed;
+
+  const targetArmRX = THREE.MathUtils.lerp(readyShoulderR + strideMicroBob, sprintSwingR + 0.25, swingWeight);
+  const targetElbowRX = THREE.MathUtils.lerp(readyElbowR, 0.95 + Math.max(0, Math.sin(phaseL)) * 0.25, swingWeight);
+  const targetArmLX = THREE.MathUtils.lerp(readyShoulderL - strideMicroBob, sprintSwingL + 0.15, swingWeight);
+  const targetElbowLX = THREE.MathUtils.lerp(readyElbowL, 1.05 + Math.max(0, Math.sin(phaseR)) * 0.3, swingWeight);
+
+  rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, targetArmRX, kPose);
+  rig.rightElbow.rotation.x = THREE.MathUtils.lerp(rig.rightElbow.rotation.x, targetElbowRX, kPose);
+  rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, targetArmLX, kPose);
+  rig.leftElbow.rotation.x = THREE.MathUtils.lerp(rig.leftElbow.rotation.x, targetElbowLX, kPose);
+  rig.leftArm.rotation.z = THREE.MathUtils.lerp(
+    rig.leftArm.rotation.z,
+    THREE.MathUtils.lerp(-0.26, -0.08, swingWeight),
+    kPose
+  );
+  rig.rightArm.rotation.z = THREE.MathUtils.lerp(
+    rig.rightArm.rotation.z,
+    THREE.MathUtils.lerp(0.04, 0.08, swingWeight),
+    kPose
+  );
 }
