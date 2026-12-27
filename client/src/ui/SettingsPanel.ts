@@ -245,7 +245,7 @@ export class SettingsPanel {
       <div class="grid-2" style="align-items:start;">
         <div class="panel">
           <div class="form-row">
-            <label>Texture Quality <span class="rec-tag">Rec: ${rec.textureQuality.toUpperCase()}</span></label>
+            <label for="adv-res">Texture Quality <span class="rec-tag">Rec: ${rec.textureQuality.toUpperCase()}</span></label>
             <select data-adv="textureQuality" class="input">
               ${opt('low', adv.textureQuality, 'Low (64px)')}
               ${opt('medium', adv.textureQuality, 'Medium (128px)')}
@@ -253,8 +253,8 @@ export class SettingsPanel {
             </select>
           </div>
           <div class="form-row">
-            <label>Shadow Quality <span class="rec-tag">Rec: ${rec.shadowQuality.toUpperCase()}</span></label>
-            <select data-adv="shadowQuality" class="input" ${!f.supportsShadows ? 'disabled' : ''}>
+            <label for="adv-shadowQuality">Shadow Quality <span class="rec-tag">Rec: ${rec.shadowQuality.toUpperCase()}</span></label>
+            <select id="adv-shadowQuality" data-adv="shadowQuality" class="input" ${!f.supportsShadows ? 'disabled' : ''}>
               ${opt('off', adv.shadowQuality, 'Off (Best FPS)')}
               ${opt('low', adv.shadowQuality, 'Low (512px Basic)', !f.supportsShadows)}
               ${opt('medium', adv.shadowQuality, 'Medium (1024px PCF)', !f.supportsShadows)}
@@ -262,48 +262,48 @@ export class SettingsPanel {
             </select>
           </div>
           <div class="form-row">
-            <label>Lighting Quality <span class="rec-tag">Rec: ${rec.lightingQuality.toUpperCase()}</span></label>
-            <select data-adv="lightingQuality" class="input">
+            <label for="adv-lightingQuality">Lighting Quality <span class="rec-tag">Rec: ${rec.lightingQuality.toUpperCase()}</span></label>
+            <select id="adv-lightingQuality" data-adv="lightingQuality" class="input">
               ${opt('low', adv.lightingQuality, 'Low (Simplified)')}
               ${opt('medium', adv.lightingQuality, 'Medium (Standard Sun + Hemi)')}
               ${opt('high', adv.lightingQuality, 'High (Sun + Hemi + Rim Fill)')}
             </select>
           </div>
           <div class="form-row">
-            <label>Anti-Aliasing <span class="rec-tag">Rec: ${rec.antiAliasing.toUpperCase()}</span></label>
-            <select data-adv="antiAliasing" class="input">
+            <label for="adv-antiAliasing">Anti-Aliasing <span class="rec-tag">Rec: ${rec.antiAliasing.toUpperCase()}</span></label>
+            <select id="adv-antiAliasing" data-adv="antiAliasing" class="input">
               ${opt('off', adv.antiAliasing, 'Off')}
               ${opt('fxaa', adv.antiAliasing, 'FXAA (Fast)', !f.supportsFXAA)}
               ${opt('msaa', adv.antiAliasing, 'WebGL2 MSAA (High)', !f.supportsMSAA)}
             </select>
           </div>
           <div class="form-row">
-            <label>Ambient Occlusion <span class="rec-tag">Rec: ${rec.ambientOcclusion.toUpperCase()}</span></label>
-            <select data-adv="ambientOcclusion" class="input" ${!f.supportsAmbientOcclusion ? 'disabled' : ''}>
+            <label for="adv-ambientOcclusion">Ambient Occlusion <span class="rec-tag">Rec: ${rec.ambientOcclusion.toUpperCase()}</span></label>
+            <select id="adv-ambientOcclusion" data-adv="ambientOcclusion" class="input" ${!f.supportsAmbientOcclusion ? 'disabled' : ''}>
               ${opt('off', adv.ambientOcclusion, 'Off')}
               ${opt('low', adv.ambientOcclusion, 'Low', !f.supportsAmbientOcclusion)}
               ${opt('high', adv.ambientOcclusion, 'High', !f.supportsAmbientOcclusion)}
             </select>
           </div>
           <div class="form-row">
-            <label>Reflections <span class="rec-tag">Rec: ${rec.reflections.toUpperCase()}</span></label>
-            <select data-adv="reflections" class="input" ${!f.supportsReflections ? 'disabled' : ''}>
+            <label for="adv-reflections">Reflections <span class="rec-tag">Rec: ${rec.reflections.toUpperCase()}</span></label>
+            <select id="adv-reflections" data-adv="reflections" class="input" ${!f.supportsReflections ? 'disabled' : ''}>
               ${opt('off', adv.reflections, 'Off')}
               ${opt('low', adv.reflections, 'Low', !f.supportsReflections)}
               ${opt('high', adv.reflections, 'High', !f.supportsReflections)}
             </select>
           </div>
           <div class="form-row">
-            <label>Effects Quality <span class="rec-tag">Rec: ${rec.effectsQuality.toUpperCase()}</span></label>
-            <select data-adv="effectsQuality" class="input">
+            <label for="adv-effectsQuality">Effects Quality <span class="rec-tag">Rec: ${rec.effectsQuality.toUpperCase()}</span></label>
+            <select id="adv-effectsQuality" data-adv="effectsQuality" class="input">
               ${opt('low', adv.effectsQuality, 'Low')}
               ${opt('medium', adv.effectsQuality, 'Medium')}
               ${opt('high', adv.effectsQuality, 'High')}
             </select>
           </div>
           <div class="form-row">
-            <label>Weather Atmosphere</label>
-            <select data-adv="weather" class="input">
+            <label for="adv-weather">Weather Atmosphere</label>
+            <select id="adv-weather" data-adv="weather" class="input">
               ${opt('auto', adv.weather || 'auto', 'Auto (Map Default)')}
               ${opt('sunny', adv.weather || 'auto', 'Sunny Clear')}
               ${opt('cloudy', adv.weather || 'auto', 'Overcast / Cloudy')}
@@ -315,8 +315,8 @@ export class SettingsPanel {
             </select>
           </div>
           <div class="form-row">
-            <label>Particle Quality <span class="rec-tag">Rec: ${rec.particleQuality.toUpperCase()}</span></label>
-            <select data-adv="particleQuality" class="input">
+            <label for="adv-particleQuality">Particle Quality <span class="rec-tag">Rec: ${rec.particleQuality.toUpperCase()}</span></label>
+            <select id="adv-particleQuality" data-adv="particleQuality" class="input">
               ${opt('low', adv.particleQuality, 'Low (Pooled Min)')}
               ${opt('medium', adv.particleQuality, 'Medium')}
               ${opt('high', adv.particleQuality, 'High (Rich Sparks)')}
@@ -326,36 +326,36 @@ export class SettingsPanel {
 
         <div class="panel">
           <div class="form-row">
-            <label>Vegetation Density <span class="rec-tag">Rec: ${rec.vegetationDensity.toUpperCase()}</span></label>
-            <select data-adv="vegetationDensity" class="input">
+            <label for="adv-vegetationDensity">Vegetation Density <span class="rec-tag">Rec: ${rec.vegetationDensity.toUpperCase()}</span></label>
+            <select id="adv-vegetationDensity" data-adv="vegetationDensity" class="input">
               ${opt('low', adv.vegetationDensity, 'Low (35% Instanced)')}
               ${opt('medium', adv.vegetationDensity, 'Medium (70% Instanced)')}
               ${opt('high', adv.vegetationDensity, 'High (100% Instanced)')}
             </select>
           </div>
           <div class="form-row">
-            <label>View Distance <span class="rec-tag">Rec: ${rec.viewDistance.toUpperCase()}</span></label>
-            <select data-adv="viewDistance" class="input">
+            <label for="adv-viewDistance">View Distance <span class="rec-tag">Rec: ${rec.viewDistance.toUpperCase()}</span></label>
+            <select id="adv-viewDistance" data-adv="viewDistance" class="input">
               ${opt('near', adv.viewDistance, 'Near (165m)')}
               ${opt('medium', adv.viewDistance, 'Medium (260m)')}
               ${opt('far', adv.viewDistance, 'Far (380m)')}
             </select>
           </div>
           <div class="form-row">
-            <label>Render Resolution: <strong id="val-adv-res">${adv.renderResolution}%</strong> <span class="rec-tag">Rec: ${rec.renderResolution}%</span></label>
+            <label for="adv-postProcessing">Render Resolution: <strong id="val-adv-res">${adv.renderResolution}%</strong> <span class="rec-tag">Rec: ${rec.renderResolution}%</span></label>
             <input id="adv-res" type="range" min="50" max="100" step="5" value="${adv.renderResolution}" />
           </div>
           <div class="form-row">
-            <label>Post Processing <span class="rec-tag">Rec: ${rec.postProcessing.toUpperCase()}</span></label>
-            <select data-adv="postProcessing" class="input" ${!f.supportsPostProcessing ? 'disabled' : ''}>
+            <label for="perf-fps-limit">Post Processing <span class="rec-tag">Rec: ${rec.postProcessing.toUpperCase()}</span></label>
+            <select id="adv-postProcessing" data-adv="postProcessing" class="input" ${!f.supportsPostProcessing ? 'disabled' : ''}>
               ${opt('off', adv.postProcessing, 'Off')}
               ${opt('low', adv.postProcessing, 'Low (ACES Tone Mapping)', !f.supportsPostProcessing)}
               ${opt('high', adv.postProcessing, 'High (Enhanced Contrast)', !f.supportsPostProcessing)}
             </select>
           </div>
           <div class="form-row">
-            <label>FPS Limit</label>
-            <select data-adv="fpsLimit" class="input">
+            <label for="adv-fpsLimit">FPS Limit</label>
+            <select id="adv-fpsLimit" data-adv="fpsLimit" class="input">
               ${opt('30', String(adv.fpsLimit), '30 FPS')}
               ${opt('45', String(adv.fpsLimit), '45 FPS')}
               ${opt('60', String(adv.fpsLimit), '60 FPS')}
@@ -458,7 +458,7 @@ export class SettingsPanel {
       <div class="panel" style="margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
           <div class="form-row" style="margin:0;min-width:260px;">
-            <label>Control Layout / Input Device</label>
+            <label for="ctrl-device">Control Layout / Input Device</label>
             <select id="ctrl-device" class="input">
               <option value="auto" ${s.inputDevice === 'auto' ? 'selected' : ''}>Auto-Detect (Supports Hybrid Touch + KB/Mouse)</option>
               <option value="desktop" ${s.inputDevice === 'desktop' ? 'selected' : ''}>Desktop / PC (Keyboard & Mouse)</option>
@@ -543,7 +543,7 @@ export class SettingsPanel {
             Customize independent layouts for <strong>${isTablet ? 'Tablet / Large Touchscreen' : 'Mobile Phone'}</strong>: drag any button, resize/hide individual controls, snap to grid, or apply a preset.
           </p>
           <div class="form-row">
-            <label>Apply Starting Preset (${isTablet ? 'Tablet' : 'Mobile'})</label>
+            <label for="mhud-preset">Apply Starting Preset (${isTablet ? 'Tablet' : 'Mobile'})</label>
             <select id="mhud-preset" class="input">
               <option value="">Choose Preset...</option>
               ${(Object.keys(TOUCH_HUD_PRESETS) as TouchLayoutPresetId[])
@@ -556,7 +556,7 @@ export class SettingsPanel {
             <button id="btn-reset-mhud" class="btn">Reset ${isTablet ? 'Tablet' : 'Mobile'} Layout</button>
           </div>
           <div class="form-row" style="margin-top:14px;">
-            <label><input id="mhud-left" type="checkbox" ${m.leftHanded ? 'checked' : ''} /> Left-Handed Mode (Mirror Layout)</label>
+            <label for="mhud-joymode"><input id="mhud-left" type="checkbox" ${m.leftHanded ? 'checked' : ''} /> Left-Handed Mode (Mirror Layout)</label>
           </div>
           <div class="form-row">
             <label>Joystick Mode</label>
@@ -570,19 +570,19 @@ export class SettingsPanel {
         <div class="panel">
           <strong style="color:#c8b07a;letter-spacing:1.3px;display:block;margin-bottom:8px;">${isTablet ? 'TABLET' : 'MOBILE'} BUTTON & JOYSTICK TUNING</strong>
           <div class="form-row">
-            <label>Button Size: <strong id="val-mhud-bsize">${Math.round(m.buttonSize * 100)}%</strong></label>
+            <label for="mhud-bsize">Button Size: <strong id="val-mhud-bsize">${Math.round(m.buttonSize * 100)}%</strong></label>
             <input id="mhud-bsize" type="range" min="0.75" max="1.35" step="0.05" value="${m.buttonSize}" />
           </div>
           <div class="form-row">
-            <label>Button Opacity: <strong id="val-mhud-bop">${Math.round(m.buttonOpacity * 100)}%</strong></label>
+            <label for="mhud-bop">Button Opacity: <strong id="val-mhud-bop">${Math.round(m.buttonOpacity * 100)}%</strong></label>
             <input id="mhud-bop" type="range" min="0.3" max="1.0" step="0.05" value="${m.buttonOpacity}" />
           </div>
           <div class="form-row">
-            <label>Joystick Size: <strong id="val-mhud-jsize">${Math.round(m.joystickSize * 100)}%</strong></label>
+            <label for="mhud-jsize">Joystick Size: <strong id="val-mhud-jsize">${Math.round(m.joystickSize * 100)}%</strong></label>
             <input id="mhud-jsize" type="range" min="0.75" max="1.4" step="0.05" value="${m.joystickSize}" />
           </div>
           <div class="form-row">
-            <label>Joystick Sensitivity: <strong id="val-mhud-jsens">${m.joystickSensitivity.toFixed(2)}</strong></label>
+            <label for="mhud-jsens">Joystick Sensitivity: <strong id="val-mhud-jsens">${m.joystickSensitivity.toFixed(2)}</strong></label>
             <input id="mhud-jsens" type="range" min="0.5" max="2.0" step="0.05" value="${m.joystickSensitivity}" />
           </div>
         </div>
@@ -597,11 +597,11 @@ export class SettingsPanel {
         <div class="panel">
           <strong style="color:#c8b07a;letter-spacing:1.2px;display:block;margin-bottom:8px;">PC MOUSE SENSITIVITY</strong>
           <div class="form-row">
-            <label>Overall Sensitivity: <strong id="val-ac-ms">${a.mouse.sensitivity.toFixed(2)}</strong></label>
+            <label for="ac-ms">Overall Sensitivity: <strong id="val-ac-ms">${a.mouse.sensitivity.toFixed(2)}</strong></label>
             <input id="ac-ms" type="range" min="0.15" max="4" step="0.05" value="${a.mouse.sensitivity}" />
           </div>
           <div class="form-row">
-            <label>Horizontal / Vertical: <strong id="val-ac-mh">${a.mouse.horizontal.toFixed(2)}</strong> / <strong id="val-ac-mv">${a.mouse.vertical.toFixed(2)}</strong></label>
+            <label for="ac-mads">Horizontal / Vertical: <strong id="val-ac-mh">${a.mouse.horizontal.toFixed(2)}</strong> / <strong id="val-ac-mv">${a.mouse.vertical.toFixed(2)}</strong></label>
             <div class="grid-2" style="gap:8px;">
               <input id="ac-mh" type="range" min="0.3" max="2.5" step="0.05" value="${a.mouse.horizontal}" />
               <input id="ac-mv" type="range" min="0.3" max="2.5" step="0.05" value="${a.mouse.vertical}" />
@@ -614,7 +614,7 @@ export class SettingsPanel {
             <input id="ac-msnp" type="range" min="0.1" max="2" step="0.05" value="${a.mouse.sniperSensitivity}" />
           </div>
           <div class="form-row">
-            <label><input id="ac-minv" type="checkbox" ${a.mouse.invertY ? 'checked' : ''} /> Invert Mouse Y-Axis</label>
+            <label for="ac-ts"><input id="ac-minv" type="checkbox" ${a.mouse.invertY ? 'checked' : ''} /> Invert Mouse Y-Axis</label>
           </div>
         </div>
 
@@ -625,11 +625,11 @@ export class SettingsPanel {
             <input id="ac-ts" type="range" min="0.15" max="4" step="0.05" value="${a.touch.sensitivity}" />
           </div>
           <div class="form-row">
-            <label>Touch ADS Sensitivity: <strong id="val-ac-tads">${a.touch.adsSensitivity.toFixed(2)}</strong></label>
+            <label for="ac-tads">Touch ADS Sensitivity: <strong id="val-ac-tads">${a.touch.adsSensitivity.toFixed(2)}</strong></label>
             <input id="ac-tads" type="range" min="0.15" max="2" step="0.05" value="${a.touch.adsSensitivity}" />
           </div>
           <div class="form-row">
-            <label><input id="ac-tinv" type="checkbox" ${a.touch.invertY ? 'checked' : ''} /> Invert Touch Y-Axis</label>
+            <label for="ac-gs"><input id="ac-tinv" type="checkbox" ${a.touch.invertY ? 'checked' : ''} /> Invert Touch Y-Axis</label>
           </div>
           <div class="form-row" style="margin-top:8px;">
             <label>Gamepad Sensitivity: <strong id="val-ac-gs">${a.gamepad.sensitivity.toFixed(2)}</strong> • Deadzone: <strong id="val-ac-gdz">${Math.round(a.gamepad.deadzone * 100)}%</strong></label>
@@ -637,7 +637,7 @@ export class SettingsPanel {
             <input id="ac-gdz" type="range" min="0.05" max="0.4" step="0.01" value="${a.gamepad.deadzone}" />
           </div>
           <div class="form-row">
-            <label><input id="ac-ginv" type="checkbox" ${a.gamepad.invertY ? 'checked' : ''} /> Invert Gamepad Y-Axis</label>
+            <label for="ac-ffov"><input id="ac-ginv" type="checkbox" ${a.gamepad.invertY ? 'checked' : ''} /> Invert Gamepad Y-Axis</label>
           </div>
         </div>
       </div>
@@ -651,21 +651,21 @@ export class SettingsPanel {
               <input id="ac-ffov" type="range" min="60" max="110" step="1" value="${a.fpsFov}" />
             </div>
             <div class="form-row">
-              <label>Third-Person FOV: <strong id="val-ac-tfov">${a.tpsFov}°</strong></label>
+              <label for="ac-tfov">Third-Person FOV: <strong id="val-ac-tfov">${a.tpsFov}°</strong></label>
               <input id="ac-tfov" type="range" min="55" max="100" step="1" value="${a.tpsFov}" />
             </div>
           </div>
           <div>
             <div class="form-row">
-              <label>Aim Smoothing: <strong id="val-ac-smooth">${Math.round(a.aimSmoothing * 100)}%</strong></label>
+              <label for="ac-smooth">Aim Smoothing: <strong id="val-ac-smooth">${Math.round(a.aimSmoothing * 100)}%</strong></label>
               <input id="ac-smooth" type="range" min="0" max="0.8" step="0.04" value="${a.aimSmoothing}" />
             </div>
             <div class="form-row">
-              <label>Camera Shake Intensity: <strong id="val-ac-shake">${Math.round(a.cameraShakeIntensity * 100)}%</strong></label>
+              <label for="ac-shake">Camera Shake Intensity: <strong id="val-ac-shake">${Math.round(a.cameraShakeIntensity * 100)}%</strong></label>
               <input id="ac-shake" type="range" min="0" max="1" step="0.05" value="${a.cameraShakeIntensity}" />
             </div>
             <div class="form-row">
-              <label><input id="ac-assist" type="checkbox" ${a.aimAssist ? 'checked' : ''} /> Fair Aim Assist (Subtle Touch/Gamepad Slowdown, No Auto-Lock)</label>
+              <label for="mov-sprint"><input id="ac-assist" type="checkbox" ${a.aimAssist ? 'checked' : ''} /> Fair Aim Assist (Subtle Touch/Gamepad Slowdown, No Auto-Lock)</label>
             </div>
           </div>
         </div>
@@ -687,21 +687,21 @@ export class SettingsPanel {
             </select>
           </div>
           <div class="form-row">
-            <label>Crouch Input</label>
+            <label for="mov-crouch">Crouch Input</label>
             <select id="mov-crouch" class="input">
               <option value="hold" ${m.crouchMode === 'hold' ? 'selected' : ''}>Hold to Crouch</option>
               <option value="toggle" ${m.crouchMode === 'toggle' ? 'selected' : ''}>Toggle Crouch</option>
             </select>
           </div>
           <div class="form-row">
-            <label>Aim / ADS Input</label>
+            <label for="mov-aim">Aim / ADS Input</label>
             <select id="mov-aim" class="input">
               <option value="hold" ${m.aimMode === 'hold' ? 'selected' : ''}>Hold to Aim</option>
               <option value="toggle" ${m.aimMode === 'toggle' ? 'selected' : ''}>Toggle Aim</option>
             </select>
           </div>
           <div class="form-row">
-            <label><input id="mov-autosprint" type="checkbox" ${m.autoSprint ? 'checked' : ''} /> Auto Sprint (Forward Full Push)</label>
+            <label for="mov-ss"><input id="mov-autosprint" type="checkbox" ${m.autoSprint ? 'checked' : ''} /> Auto Sprint (Forward Full Push)</label>
           </div>
           <div class="form-row">
             <label><input id="mov-autovault" type="checkbox" ${m.autoVault ? 'checked' : ''} /> Auto Vault Low Cover</label>
@@ -718,23 +718,23 @@ export class SettingsPanel {
             <input id="mov-ss" type="range" min="0.5" max="1" step="0.05" value="${m.sprintSensitivity}" />
           </div>
           <div class="form-row">
-            <label>Joystick Deadzone: <strong id="val-mov-dz">${Math.round(m.joystickDeadzone * 100)}%</strong></label>
+            <label for="mov-dz">Joystick Deadzone: <strong id="val-mov-dz">${Math.round(m.joystickDeadzone * 100)}%</strong></label>
             <input id="mov-dz" type="range" min="0.05" max="0.35" step="0.01" value="${m.joystickDeadzone}" />
           </div>
           <div class="form-row">
-            <label>Movement Smoothing: <strong id="val-mov-ms">${Math.round(m.movementSmoothing * 100)}%</strong></label>
+            <label for="mov-ms">Movement Smoothing: <strong id="val-mov-ms">${Math.round(m.movementSmoothing * 100)}%</strong></label>
             <input id="mov-ms" type="range" min="0" max="0.6" step="0.04" value="${m.movementSmoothing}" />
           </div>
           <div class="form-row">
-            <label>Camera Smoothing: <strong id="val-mov-cs">${Math.round(m.cameraSmoothing * 100)}%</strong></label>
+            <label for="mov-cs">Camera Smoothing: <strong id="val-mov-cs">${Math.round(m.cameraSmoothing * 100)}%</strong></label>
             <input id="mov-cs" type="range" min="0" max="0.6" step="0.04" value="${m.cameraSmoothing}" />
           </div>
           <div class="form-row">
-            <label>Head Bob Intensity: <strong id="val-mov-hb">${Math.round(m.headBobIntensity * 100)}%</strong></label>
+            <label for="mov-hb">Head Bob Intensity: <strong id="val-mov-hb">${Math.round(m.headBobIntensity * 100)}%</strong></label>
             <input id="mov-hb" type="range" min="0" max="1" step="0.05" value="${m.headBobIntensity}" />
           </div>
           <div class="form-row">
-            <label>Weapon Movement Intensity: <strong id="val-mov-wb">${Math.round(m.weaponBobIntensity * 100)}%</strong></label>
+            <label for="mov-wb">Weapon Movement Intensity: <strong id="val-mov-wb">${Math.round(m.weaponBobIntensity * 100)}%</strong></label>
             <input id="mov-wb" type="range" min="0" max="1" step="0.05" value="${m.weaponBobIntensity}" />
           </div>
         </div>
@@ -750,19 +750,19 @@ export class SettingsPanel {
         <div class="panel">
           <strong style="color:#c8b07a;letter-spacing:1.2px;display:block;margin-bottom:8px;">AUDIO MIXER</strong>
           <div class="form-row">
-            <label>Master Volume: <strong id="val-mvol">${Math.round(s.masterVolume * 100)}%</strong></label>
+            <label for="set-mvol">Master Volume: <strong id="val-mvol">${Math.round(s.masterVolume * 100)}%</strong></label>
             <input id="set-mvol" type="range" min="0" max="1" step="0.05" value="${s.masterVolume}" />
           </div>
           <div class="form-row">
-            <label>SFX Volume: <strong id="val-svol">${Math.round(s.sfxVolume * 100)}%</strong></label>
+            <label for="set-svol">SFX Volume: <strong id="val-svol">${Math.round(s.sfxVolume * 100)}%</strong></label>
             <input id="set-svol" type="range" min="0" max="1" step="0.05" value="${s.sfxVolume}" />
           </div>
           <div class="form-row">
-            <label>Ambience Volume: <strong id="val-avol">${Math.round(s.ambientVolume * 100)}%</strong></label>
+            <label for="set-avol">Ambience Volume: <strong id="val-avol">${Math.round(s.ambientVolume * 100)}%</strong></label>
             <input id="set-avol" type="range" min="0" max="1" step="0.05" value="${s.ambientVolume}" />
           </div>
           <div class="form-row">
-            <label>Music Volume: <strong id="val-music">${Math.round(s.musicVolume * 100)}%</strong></label>
+            <label for="set-music">Music Volume: <strong id="val-music">${Math.round(s.musicVolume * 100)}%</strong></label>
             <input id="set-music" type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" />
           </div>
           <div class="btn-row" style="margin-top:12px;">
@@ -774,7 +774,7 @@ export class SettingsPanel {
         <div class="panel">
           <strong style="color:#c8b07a;letter-spacing:1.2px;display:block;margin-bottom:8px;">ACCESSIBILITY & DISPLAY</strong>
           <div class="form-row">
-            <label>Colorblind Filter</label>
+            <label for="acc-cb">Colorblind Filter</label>
             <select id="acc-cb" class="input">
               <option value="none" ${acc.colorblindMode === 'none' ? 'selected' : ''}>Off (Standard)</option>
               <option value="protanopia" ${acc.colorblindMode === 'protanopia' ? 'selected' : ''}>Protanopia Assist</option>
@@ -783,7 +783,7 @@ export class SettingsPanel {
             </select>
           </div>
           <div class="form-row">
-            <label>HUD Scale: <strong id="val-acc-scale">${Math.round(acc.hudScale * 100)}%</strong></label>
+            <label for="acc-scale">HUD Scale: <strong id="val-acc-scale">${Math.round(acc.hudScale * 100)}%</strong></label>
             <input id="acc-scale" type="range" min="0.8" max="1.25" step="0.05" value="${acc.hudScale}" />
           </div>
           <div class="form-row">

@@ -140,7 +140,9 @@ export class InputManager {
     if (!this.enabled) return;
     if (document.pointerLockElement !== this.canvas && this.canvas.requestPointerLock) {
       try {
-        this.canvas.requestPointerLock();
+        Promise.resolve(this.canvas.requestPointerLock() as unknown).catch(() => {
+          // Ignore pointer lock rejection when document is unfocused or unsupported
+        });
       } catch {
         // mobile browsers may not support pointer lock
       }

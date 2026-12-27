@@ -306,15 +306,35 @@ export class DatabaseService {
   }
 
   private saveLocalFile(): void {
+    let tmpPath: string | null = null;
     try {
       const dir = path.dirname(this.localFilePath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       const data = JSON.stringify(Array.from(this.localUsers.values()));
-      const tmpPath = `${this.localFilePath}.${process.pid}.${Date.now()}.tmp`;
+      tmpPath = `${this.localFilePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`;
       fs.writeFileSync(tmpPath, data, 'utf-8');
-      fs.renameSync(tmpPath, this.localFilePath);
+      try {
+        fs.renameSync(tmpPath, this.localFilePath);
+        tmpPath = null;
+      } catch (renameErr) {
+        const code = (renameErr as NodeJS.ErrnoException).code;
+        if (code === 'EPERM' || code === 'EBUSY') {
+          // Windows fallback when another handle briefly locks target file
+          fs.writeFileSync(this.localFilePath, data, 'utf-8');
+        } else {
+          throw renameErr;
+        }
+      }
     } catch (err) {
       console.warn('[DB] Failed to save local JSON db:', (err as Error).message);
+    } finally {
+      if (tmpPath && fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
     }
   }
 

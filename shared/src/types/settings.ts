@@ -277,7 +277,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   moveRight: 'KeyD',
   jump: 'Space',
   sprint: 'ShiftLeft',
-  crouch: 'ControlLeft',
+  crouch: 'KeyC',
   prone: 'KeyZ',
   reload: 'KeyR',
   interact: 'KeyE',
@@ -286,9 +286,9 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   weapon1: 'Digit1',
   weapon2: 'Digit2',
   weapon3: 'Digit3',
-  melee: 'KeyV',
+  melee: 'KeyF',
   grenade: 'KeyG',
-  cameraToggle: 'KeyC',
+  cameraToggle: 'KeyV',
   scoreboard: 'Tab',
   pause: 'Escape'
 };

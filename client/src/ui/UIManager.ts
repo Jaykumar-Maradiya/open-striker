@@ -911,17 +911,17 @@ export class UIManager {
           <div class="grid-2">
             <div>
               <div class="form-row">
-                <label>Room Name</label>
+                <label for="oc-name">Room Name</label>
                 <input id="oc-name" class="input" value="${this.store.prefs.callsign}'s Squad" maxlength="24" />
               </div>
               <div class="form-row">
-                <label>Battlefield Map</label>
+                <label for="oc-map">Battlefield Map</label>
                 <select id="oc-map" class="input">
                   ${MAP_LIST.map((m) => `<option value="${m.id}">${m.name} (${m.subtitle})</option>`).join('')}
                 </select>
               </div>
               <div class="form-row">
-                <label>Game Mode</label>
+                <label for="oc-mode">Game Mode</label>
                 <select id="oc-mode" class="input">
                   <option value="tdm">Team Deathmatch</option>
                   <option value="ffa">Free For All</option>
@@ -929,7 +929,7 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label>Maximum Players</label>
+                <label for="oc-max">Maximum Players</label>
                 <select id="oc-max" class="input">
                   <option value="4">4 Players</option>
                   <option value="6">6 Players</option>
@@ -941,7 +941,7 @@ export class UIManager {
             </div>
             <div>
               <div class="form-row">
-                <label>Match Duration</label>
+                <label for="oc-duration">Match Duration</label>
                 <select id="oc-duration" class="input">
                   <option value="180">3 Minutes</option>
                   <option value="300" selected>5 Minutes</option>
@@ -950,7 +950,7 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label>Score Limit</label>
+                <label for="oc-score">Score Limit</label>
                 <select id="oc-score" class="input">
                   <option value="15">15 Eliminations</option>
                   <option value="25">25 Eliminations</option>
@@ -959,7 +959,7 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label><input id="oc-private" type="checkbox" checked /> Private / Invite-Only Room (Hidden from public list)</label>
+                <label for="oj-name"><input id="oc-private" type="checkbox" checked /> Private / Invite-Only Room (Hidden from public list)</label>
               </div>
               <div class="form-row">
                 <label><input id="oc-ff" type="checkbox" /> Friendly Fire ON</label>
@@ -986,7 +986,7 @@ export class UIManager {
             <input id="oj-name" class="input" value="${this.store.prefs.callsign}" maxlength="20" />
           </div>
           <div class="form-row">
-            <label>6-Character Invitation Code</label>
+            <label for="oj-code">6-Character Invitation Code</label>
             <input id="oj-code" class="input" style="font-family:var(--font-mono);font-size:20px;letter-spacing:4px;text-transform:uppercase;" placeholder="e.g. K7M4P9" value="${this.onlineJoinCodeInput}" maxlength="10" />
           </div>
           <button id="btn-oj-join" class="btn btn-primary" style="width:100%;">Join Private Room</button>
@@ -1072,7 +1072,7 @@ export class UIManager {
           <div class="grid-2">
             <div>
               <div class="form-row">
-                <label>Local Host Server Address</label>
+                <label for="lh-name">Local Host Server Address</label>
                 <div class="btn-row">
                   <input id="lh-url" class="input" style="flex:1" value="${this.localHostUrlInput}" placeholder="http://localhost:3002" />
                   <button id="btn-lh-check" class="btn" style="padding:8px 12px;font-size:12px;">Check Host</button>
@@ -1088,13 +1088,13 @@ export class UIManager {
                 <input id="lh-name" class="input" value="${this.localHostForm.name || `${this.store.prefs.callsign}'s LAN Game`}" maxlength="24" />
               </div>
               <div class="form-row">
-                <label>Battlefield Map</label>
+                <label for="lh-map">Battlefield Map</label>
                 <select id="lh-map" class="input">
                   ${MAP_LIST.map((m) => `<option value="${m.id}" ${this.localHostForm.mapId === m.id ? 'selected' : ''}>${m.name} (${m.subtitle})</option>`).join('')}
                 </select>
               </div>
               <div class="form-row">
-                <label>Game Mode</label>
+                <label for="lh-mode">Game Mode</label>
                 <select id="lh-mode" class="input">
                   <option value="tdm" ${this.localHostForm.mode === 'tdm' ? 'selected' : ''}>Team Deathmatch</option>
                   <option value="ffa" ${this.localHostForm.mode === 'ffa' ? 'selected' : ''}>Free For All</option>
@@ -1104,7 +1104,7 @@ export class UIManager {
             </div>
             <div>
               <div class="form-row">
-                <label>Maximum Players</label>
+                <label for="lh-max">Maximum Players</label>
                 <select id="lh-max" class="input">
                   <option value="4" ${this.localHostForm.maxPlayers === 4 ? 'selected' : ''}>4 Players</option>
                   <option value="8" ${this.localHostForm.maxPlayers === 8 ? 'selected' : ''}>8 Players</option>
@@ -1112,7 +1112,7 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label>Match Duration</label>
+                <label for="lh-duration">Match Duration</label>
                 <select id="lh-duration" class="input">
                   <option value="180" ${this.localHostForm.timeLimitSeconds === 180 ? 'selected' : ''}>3 Minutes</option>
                   <option value="300" ${this.localHostForm.timeLimitSeconds === 300 ? 'selected' : ''}>5 Minutes</option>
@@ -1120,7 +1120,7 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label>Score Limit</label>
+                <label for="lh-score">Score Limit</label>
                 <select id="lh-score" class="input">
                   <option value="15" ${this.localHostForm.scoreLimit === 15 ? 'selected' : ''}>15 Eliminations</option>
                   <option value="25" ${this.localHostForm.scoreLimit === 25 ? 'selected' : ''}>25 Eliminations</option>
@@ -1128,7 +1128,7 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label><input id="lh-ff" type="checkbox" ${this.localHostForm.friendlyFire ? 'checked' : ''} /> Friendly Fire ON</label>
+                <label for="li-name"><input id="lh-ff" type="checkbox" ${this.localHostForm.friendlyFire ? 'checked' : ''} /> Friendly Fire ON</label>
               </div>
               <div class="form-row">
                 <label><input id="lh-bots" type="checkbox" ${this.localHostForm.fillWithBots ? 'checked' : ''} /> Fill open slots with AI Bots</label>
@@ -1203,11 +1203,11 @@ export class UIManager {
           <input id="li-name" class="input" value="${this.store.prefs.callsign}" maxlength="20" />
         </div>
         <div class="form-row">
-          <label>Host LAN IP Address & Port</label>
+          <label for="li-ip">Host LAN IP Address & Port</label>
           <input id="li-ip" class="input" style="font-family:var(--font-mono);" placeholder="e.g. 192.168.43.10:3002" value="${this.localJoinIpInput}" />
         </div>
         <div class="form-row">
-          <label>Local Room Code (Optional — leave blank to join open room)</label>
+          <label for="li-code">Local Room Code (Optional — leave blank to join open room)</label>
           <input id="li-code" class="input" style="font-family:var(--font-mono);text-transform:uppercase;" placeholder="e.g. K7M4P9" value="${this.localJoinCodeInput}" maxlength="10" />
         </div>
         ${
@@ -1380,14 +1380,14 @@ export class UIManager {
             </div>
 
             <div class="form-row">
-              <label>Map</label>
+              <label for="lb-map">Map</label>
               <select id="lb-map" class="input" ${isHost ? '' : 'disabled'}>
                 ${MAP_LIST.map((m) => `<option value="${m.id}" ${snap.mapId === m.id ? 'selected' : ''}>${m.name} (${m.subtitle})</option>`).join('')}
               </select>
             </div>
             <div class="grid-2" style="gap:8px;">
               <div class="form-row">
-                <label>Game Mode</label>
+                <label for="lb-mode">Game Mode</label>
                 <select id="lb-mode" class="input" ${isHost ? '' : 'disabled'}>
                   <option value="tdm" ${snap.mode === 'tdm' ? 'selected' : ''}>Team Deathmatch</option>
                   <option value="ffa" ${snap.mode === 'ffa' ? 'selected' : ''}>Free For All</option>
@@ -1395,26 +1395,26 @@ export class UIManager {
                 </select>
               </div>
               <div class="form-row">
-                <label>Max Players</label>
+                <label for="lb-max">Max Players</label>
                 <select id="lb-max" class="input" ${isHost ? '' : 'disabled'}>
                   ${[4, 6, 8, 10, 12].map((n) => `<option value="${n}" ${snap.maxPlayers === n ? 'selected' : ''}>${n} Players</option>`).join('')}
                 </select>
               </div>
               <div class="form-row">
-                <label>Duration</label>
+                <label for="lb-dur">Duration</label>
                 <select id="lb-dur" class="input" ${isHost ? '' : 'disabled'}>
                   ${[180, 300, 600, 900].map((s) => `<option value="${s}" ${snap.timeLimitSeconds === s ? 'selected' : ''}>${s / 60} Min</option>`).join('')}
                 </select>
               </div>
               <div class="form-row">
-                <label>Score Limit</label>
+                <label for="lb-score">Score Limit</label>
                 <select id="lb-score" class="input" ${isHost ? '' : 'disabled'}>
                   ${[15, 20, 25, 30, 50].map((n) => `<option value="${n}" ${snap.scoreLimit === n ? 'selected' : ''}>${n} Kills</option>`).join('')}
                 </select>
               </div>
             </div>
             <div class="btn-row" style="margin-top:4px;font-size:12px;">
-              <label><input id="lb-ff" type="checkbox" ${snap.friendlyFire ? 'checked' : ''} ${isHost ? '' : 'disabled'} /> Friendly Fire</label>
+              <label for="practice-bots-range"><input id="lb-ff" type="checkbox" ${snap.friendlyFire ? 'checked' : ''} ${isHost ? '' : 'disabled'} /> Friendly Fire</label>
               <label><input id="lb-priv" type="checkbox" ${snap.isPrivate ? 'checked' : ''} ${isHost ? '' : 'disabled'} /> Private Room</label>
               <label><input id="lb-bots" type="checkbox" ${snap.fillWithBots ? 'checked' : ''} ${isHost ? '' : 'disabled'} /> Fill AI Bots</label>
             </div>
@@ -1542,7 +1542,7 @@ export class UIManager {
           <input id="practice-bots-range" type="range" min="1" max="8" value="${this.practiceBots}" />
         </div>
         <div class="form-row" style="margin-bottom:14px;">
-          <label>Bot Difficulty</label>
+          <label for="auth-user">Bot Difficulty</label>
           <div class="btn-row">
             <button class="btn ${this.practiceDifficulty === 'recruit' ? 'btn-primary' : ''}" data-bot-diff="recruit">Recruit</button>
             <button class="btn ${this.practiceDifficulty === 'veteran' ? 'btn-primary' : ''}" data-bot-diff="veteran">Veteran</button>
@@ -2459,18 +2459,20 @@ export class UIManager {
               `
               : `
                 <strong style="color:#c8b07a;letter-spacing:1.2px;display:block;margin-bottom:10px;">ACCOUNT LOGIN / REGISTER (+500 OC STARTER BONUS)</strong>
-                <div class="form-row">
-                  <label>Username</label>
-                  <input id="auth-user" class="input" placeholder="3-20 chars" />
-                </div>
-                <div class="form-row">
-                  <label>Password</label>
-                  <input id="auth-pass" class="input" type="password" placeholder="Min 6 chars" />
-                </div>
-                <div class="btn-row">
-                  <button id="btn-login" class="btn btn-primary">Login</button>
-                  <button id="btn-register" class="btn">Create Account</button>
-                </div>
+                <form id="auth-form" onsubmit="return false;">
+                  <div class="form-row">
+                    <label for="auth-user">Username</label>
+                    <input id="auth-user" class="input" autocomplete="username" placeholder="3-20 chars" />
+                  </div>
+                  <div class="form-row">
+                    <label for="auth-pass">Password</label>
+                    <input id="auth-pass" class="input" type="password" autocomplete="current-password" placeholder="Min 6 chars" />
+                  </div>
+                  <div class="btn-row">
+                    <button id="btn-login" type="button" class="btn btn-primary">Login</button>
+                    <button id="btn-register" type="button" class="btn">Create Account</button>
+                  </div>
+                </form>
               `
           }
         </div>
