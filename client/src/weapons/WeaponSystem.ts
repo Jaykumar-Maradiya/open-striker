@@ -94,22 +94,30 @@ export function buildWeaponMesh(
     map: metalTex.map,
     normalMap: metalTex.normalMap,
     roughnessMap: metalTex.roughnessMap,
-    roughness: 0.44,
-    metalness: 0.72
+    aoMap: metalTex.aoMap,
+    aoMapIntensity: 0.65,
+    metalnessMap: metalTex.metalnessMap,
+    roughness: 0.42,
+    metalness: 0.78
   });
   const accentMat = new THREE.MeshStandardMaterial({
     map: polyTex.map,
     normalMap: polyTex.normalMap,
     roughnessMap: polyTex.roughnessMap,
-    roughness: 0.68,
+    aoMap: polyTex.aoMap,
+    aoMapIntensity: 0.6,
+    roughness: 0.66,
     metalness: 0.14
   });
   const darkMetal = new THREE.MeshStandardMaterial({
     map: darkTex.map,
     normalMap: darkTex.normalMap,
     roughnessMap: darkTex.roughnessMap,
-    roughness: 0.36,
-    metalness: 0.84
+    aoMap: darkTex.aoMap,
+    aoMapIntensity: 0.7,
+    metalnessMap: darkTex.metalnessMap,
+    roughness: 0.34,
+    metalness: 0.86
   });
   const glowMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -118,13 +126,18 @@ export function buildWeaponMesh(
     roughness: 0.25,
     metalness: 0.5
   });
-  const lensGlassMat = new THREE.MeshStandardMaterial({
+  const lensGlassMat = new THREE.MeshPhysicalMaterial({
     color: '#2d687d',
-    emissive: '#0e2833',
-    roughness: 0.1,
-    metalness: 0.9,
+    emissive: '#0c2630',
+    roughness: 0.06,
+    metalness: 0.2,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    reflectivity: 1.0,
+    ior: 1.52,
+    envMapIntensity: 1.85,
     transparent: true,
-    opacity: 0.72
+    opacity: 0.78
   });
 
   if (weaponId === 'pistol') {
@@ -487,8 +500,33 @@ export function buildWeaponMesh(
     group.add(dot);
   }
 
+  group.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+
   return group;
 }
+
+const WEAPON_VIEW_OFFSETS: Record<
+  WeaponId,
+  { hip: [number, number, number]; ads: [number, number, number]; muzzleZ: number }
+> = {
+  pistol: { hip: [0.21, -0.19, -0.4], ads: [0.0, -0.125, -0.32], muzzleZ: -0.28 },
+  revolver: { hip: [0.21, -0.19, -0.41], ads: [0.0, -0.13, -0.33], muzzleZ: -0.34 },
+  smg: { hip: [0.23, -0.21, -0.44], ads: [0.0, -0.14, -0.34], muzzleZ: -0.42 },
+  assault_rifle: { hip: [0.24, -0.22, -0.46], ads: [0.0, -0.145, -0.36], muzzleZ: -0.58 },
+  advanced_rifle: { hip: [0.24, -0.22, -0.46], ads: [0.0, -0.145, -0.36], muzzleZ: -0.6 },
+  shotgun: { hip: [0.25, -0.23, -0.47], ads: [0.0, -0.15, -0.37], muzzleZ: -0.64 },
+  sniper_rifle: { hip: [0.26, -0.23, -0.49], ads: [0.0, -0.155, -0.35], muzzleZ: -0.82 },
+  lmg: { hip: [0.26, -0.24, -0.48], ads: [0.0, -0.155, -0.38], muzzleZ: -0.68 },
+  grenade_launcher: { hip: [0.25, -0.24, -0.46], ads: [0.0, -0.15, -0.36], muzzleZ: -0.48 },
+  rocket_launcher: { hip: [0.27, -0.21, -0.42], ads: [0.04, -0.14, -0.32], muzzleZ: -0.65 },
+  energy_rifle: { hip: [0.24, -0.22, -0.46], ads: [0.0, -0.145, -0.36], muzzleZ: -0.58 },
+  special_railgun: { hip: [0.26, -0.23, -0.49], ads: [0.0, -0.15, -0.35], muzzleZ: -0.78 }
+};
 
 export class WeaponSystem {
   readonly viewModelRoot = new THREE.Group();
@@ -705,6 +743,9 @@ export class WeaponSystem {
     this.viewModelRoot.add(this.currentMesh);
     const magObj = this.currentMesh.userData.magazine as THREE.Object3D | undefined;
     this.magBaseY = magObj ? magObj.position.y : 0;
+    const viewCfg = WEAPON_VIEW_OFFSETS[weaponId] ?? WEAPON_VIEW_OFFSETS.assault_rifle;
+    this.muzzleFlashMesh.position.z = viewCfg.muzzleZ;
+    this.muzzleLight.position.z = viewCfg.muzzleZ;
     this.equipDropOffset = -0.26;
     this.slideKick = 0;
 
@@ -798,6 +839,35 @@ export class WeaponSystem {
       cfg.id !== 'grenade_launcher'
     ) {
       this.spawnShellCasing();
+    }
+
+    // Muzzle smoke puff in world space
+    if (this.effectsQuality !== 'low') {
+      const mWorld = new THREE.Vector3();
+      this.muzzleFlashMesh.getWorldPosition(mWorld);
+      let puff = this.smokePool.pop();
+      if (!puff) {
+        const puffMat = new THREE.MeshBasicMaterial({
+          color: '#c9ccc7',
+          transparent: true,
+          opacity: 0.34,
+          depthWrite: false
+        });
+        puff = new THREE.Mesh(this.sharedSmokeGeo, puffMat);
+      } else {
+        (puff.material as THREE.MeshBasicMaterial).color.set('#c9ccc7');
+        (puff.material as THREE.MeshBasicMaterial).opacity = 0.34;
+        puff.scale.setScalar(0.8);
+        puff.visible = true;
+      }
+      puff.position.copy(mWorld);
+      if (!puff.parent) this.scene.add(puff);
+      this.smokePuffs.push({
+        mesh: puff,
+        velocity: new THREE.Vector3((Math.random() - 0.5) * 0.35, 0.55 + Math.random() * 0.35, (Math.random() - 0.5) * 0.35),
+        startedAt: performance.now(),
+        durationMs: 320
+      });
     }
 
     if (state.mag === 0 && state.reserve > 0) {
@@ -992,6 +1062,39 @@ export class WeaponSystem {
     });
   }
 
+  spawnFootstepDust(pos: { x: number; y: number; z: number }, count = 2): void {
+    if (this.effectsQuality === 'low') return;
+    for (let i = 0; i < count; i++) {
+      let puff = this.smokePool.pop();
+      if (!puff) {
+        const puffMat = new THREE.MeshBasicMaterial({
+          color: '#a8a293',
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false
+        });
+        puff = new THREE.Mesh(this.sharedSmokeGeo, puffMat);
+      } else {
+        (puff.material as THREE.MeshBasicMaterial).color.set('#a8a293');
+        (puff.material as THREE.MeshBasicMaterial).opacity = 0.28;
+        puff.scale.setScalar(0.9);
+        puff.visible = true;
+      }
+      puff.position.set(
+        pos.x + (Math.random() - 0.5) * 0.35,
+        Math.max(0.08, pos.y + 0.08),
+        pos.z + (Math.random() - 0.5) * 0.35
+      );
+      if (!puff.parent) this.scene.add(puff);
+      this.smokePuffs.push({
+        mesh: puff,
+        velocity: new THREE.Vector3((Math.random() - 0.5) * 0.5, 0.35 + Math.random() * 0.3, (Math.random() - 0.5) * 0.5),
+        startedAt: performance.now(),
+        durationMs: 380
+      });
+    }
+  }
+
   spawnImpactSparks(point: THREE.Vector3, isFlesh: boolean): void {
     const count =
       this.particleQuality === 'high'
@@ -1145,9 +1248,18 @@ export class WeaponSystem {
     const bobX = Math.cos(this.bobTime) * bobAmp;
     const bobY = isMoving ? Math.abs(Math.sin(this.bobTime)) * bobAmp : Math.sin(this.bobTime * 1.1) * bobAmp;
 
-    const targetX = aiming ? 0.0 : 0.24;
-    const targetY = aiming ? -0.145 : -0.22;
-    const targetZ = aiming ? -0.36 : -0.46;
+    const viewCfg = WEAPON_VIEW_OFFSETS[this.getActiveWeaponId()] ?? WEAPON_VIEW_OFFSETS.assault_rifle;
+    const isSprinting = isMoving && moveSpeed > 7.2 && !aiming && !this.reloading;
+    const sprintX = isSprinting ? -0.04 : 0;
+    const sprintY = isSprinting ? -0.035 : 0;
+    const sprintRoll = isSprinting ? 0.24 : 0;
+    const sprintPitch = isSprinting ? -0.14 : 0;
+
+    const [hx, hy, hz] = viewCfg.hip;
+    const [ax, ay, az] = viewCfg.ads;
+    const targetX = (aiming ? ax : hx) + sprintX;
+    const targetY = (aiming ? ay : hy) + sprintY;
+    const targetZ = aiming ? az : hz;
 
     this.viewModelRoot.position.x = THREE.MathUtils.lerp(
       this.viewModelRoot.position.x,
@@ -1167,17 +1279,17 @@ export class WeaponSystem {
 
     this.viewModelRoot.rotation.x = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.x,
-      this.recoilRotX + reloadTiltX + this.equipDropOffset * 1.2 - this.meleeKick * 0.35,
+      this.recoilRotX + reloadTiltX + this.equipDropOffset * 1.2 - this.meleeKick * 0.35 + sprintPitch,
       Math.min(1, dt * 14)
     );
     this.viewModelRoot.rotation.y = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.y,
-      this.recoilRotY + this.meleeKick * 0.55,
+      this.recoilRotY + this.meleeKick * 0.55 + (isSprinting ? 0.32 : 0),
       Math.min(1, dt * 14)
     );
     this.viewModelRoot.rotation.z = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.z,
-      this.recoilRotZ + reloadTiltZ + this.meleeKick * 0.45,
+      this.recoilRotZ + reloadTiltZ + this.meleeKick * 0.45 + sprintRoll,
       Math.min(1, dt * 12)
     );
 

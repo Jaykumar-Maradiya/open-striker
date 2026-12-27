@@ -196,6 +196,8 @@ export function createSoldierRig(
     map: uniformPbr.map,
     normalMap: uniformPbr.normalMap,
     roughnessMap: uniformPbr.roughnessMap,
+    aoMap: uniformPbr.aoMap,
+    aoMapIntensity: 0.65,
     roughness: 0.84,
     metalness: 0.04
   });
@@ -203,15 +205,21 @@ export function createSoldierRig(
     map: vestPbr.map,
     normalMap: vestPbr.normalMap,
     roughnessMap: vestPbr.roughnessMap,
+    aoMap: vestPbr.aoMap,
+    aoMapIntensity: 0.72,
+    metalnessMap: vestPbr.metalnessMap,
     roughness: 0.72,
-    metalness: cfg.vestStyle === 'exo_frame' || cfg.vestStyle === 'heavy_plate' ? 0.35 : 0.1
+    metalness: cfg.vestStyle === 'exo_frame' || cfg.vestStyle === 'heavy_plate' ? 0.42 : 0.14
   });
   const helmetMat = new THREE.MeshStandardMaterial({
     map: helmetPbr.map,
     normalMap: helmetPbr.normalMap,
     roughnessMap: helmetPbr.roughnessMap,
-    roughness: 0.6,
-    metalness: cfg.helmetStyle === 'cyber' ? 0.55 : 0.18
+    aoMap: helmetPbr.aoMap,
+    aoMapIntensity: 0.6,
+    metalnessMap: helmetPbr.metalnessMap,
+    roughness: 0.58,
+    metalness: cfg.helmetStyle === 'cyber' ? 0.6 : 0.22
   });
   const accentMat = new THREE.MeshStandardMaterial({
     color: accentColor,
@@ -237,6 +245,8 @@ export function createSoldierRig(
     map: glovePbr.map,
     normalMap: glovePbr.normalMap,
     roughnessMap: glovePbr.roughnessMap,
+    aoMap: glovePbr.aoMap,
+    aoMapIntensity: 0.55,
     roughness: 0.74,
     metalness: 0.06
   });
@@ -244,6 +254,8 @@ export function createSoldierRig(
     map: bootPbr.map,
     normalMap: bootPbr.normalMap,
     roughnessMap: bootPbr.roughnessMap,
+    aoMap: bootPbr.aoMap,
+    aoMapIntensity: 0.65,
     roughness: 0.76,
     metalness: 0.08
   });
@@ -253,12 +265,17 @@ export function createSoldierRig(
   const pupilMat = SHARED_MATS.pupil;
   const catchlightMat = SHARED_MATS.catchlight;
   const soleMat = SHARED_MATS.sole;
-  const lensMat = new THREE.MeshStandardMaterial({
+  const lensMat = new THREE.MeshPhysicalMaterial({
     color: visorColor,
     emissive: cfg.helmetStyle === 'cyber' ? visorColor : '#2a6f7a',
     emissiveIntensity: cfg.helmetStyle === 'cyber' ? 0.95 : 0.28,
-    roughness: 0.12,
-    metalness: 0.85
+    roughness: 0.08,
+    metalness: 0.25,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
+    reflectivity: 1.0,
+    ior: 1.5,
+    envMapIntensity: 1.65
   });
 
   // Torso group (hips at y=0.88)
@@ -794,6 +811,12 @@ export function createSoldierRig(
     nameSprite = createNameplateSprite(name, team);
     root.add(nameSprite);
   }
+
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh && obj !== contactShadow) {
+      obj.receiveShadow = true;
+    }
+  });
 
   const rig: SoldierRig = {
     root,

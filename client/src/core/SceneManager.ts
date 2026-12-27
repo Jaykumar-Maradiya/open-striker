@@ -8,6 +8,13 @@ export class SceneManager {
   readonly hemiLight: THREE.HemisphereLight;
   readonly fillLight: THREE.DirectionalLight;
   private skyMesh: THREE.Mesh | null = null;
+  private hazeMesh: THREE.Mesh | null = null;
+  private hazeUniforms: {
+    uFogColor: { value: THREE.Color };
+    uSunColor: { value: THREE.Color };
+    uDensity: { value: number };
+    uTime: { value: number };
+  } | null = null;
   private skyUniforms: {
     topColor: { value: THREE.Color };
     bottomColor: { value: THREE.Color };
@@ -64,6 +71,8 @@ export class SceneManager {
     };
     const size = shadowSizes[adv.shadowQuality];
     this.sunLight.castShadow = adv.shadowQuality !== 'off';
+    this.sunLight.shadow.radius =
+      adv.shadowQuality === 'high' ? 3.5 : adv.shadowQuality === 'medium' ? 2.5 : 1.5;
     if (this.sunLight.shadow.mapSize.width !== size) {
       this.sunLight.shadow.mapSize.set(size, size);
       this.sunLight.shadow.map?.dispose();
@@ -119,6 +128,12 @@ export class SceneManager {
       map.fogNear * mult * weatherFogMult,
       map.fogFar * mult * weatherFogMult
     );
+    if (this.hazeUniforms) {
+      this.hazeUniforms.uFogColor.value.set(map.fogColor);
+      this.hazeUniforms.uSunColor.value.set(map.sunColor);
+      this.hazeUniforms.uDensity.value =
+        weather === 'fog' ? 0.28 : weather === 'rain' ? 0.2 : weather === 'cloudy' ? 0.14 : 0.1;
+    }
   }
 
   applyMapAtmosphere(map: MapConfig): void {
@@ -128,6 +143,14 @@ export class SceneManager {
 
     this.sunLight.color.set(map.sunColor);
     this.sunLight.position.set(map.sunPosition.x, map.sunPosition.y, map.sunPosition.z);
+
+    // Fit directional shadow frustum tightly to map arena bounds for crisp, non-clipped shadows
+    const d = map.arenaHalfSize + 10;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
 
     this.hemiLight.color.set(map.skyTopColor);
     this.hemiLight.groundColor.set(map.groundColor);
@@ -150,29 +173,60 @@ export class SceneManager {
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(this.currentMap.skyBottomColor);
-    const envHemi = new THREE.HemisphereLight(
-      this.currentMap.skyTopColor,
-      this.currentMap.groundColor,
-      1.35
+
+    // Procedural HDRI dome + ground bounce + sun disc for realistic IBL reflections
+    const skyDome = new THREE.Mesh(
+      new THREE.SphereGeometry(20, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      new THREE.MeshBasicMaterial({ color: this.currentMap.skyTopColor, side: THREE.BackSide })
     );
-    envScene.add(envHemi);
-    const envSun = new THREE.DirectionalLight(this.currentMap.sunColor, 2.2);
-    envSun.position.set(
+    envScene.add(skyDome);
+
+    const groundBounce = new THREE.Mesh(
+      new THREE.SphereGeometry(20, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({ color: this.currentMap.groundColor, side: THREE.BackSide })
+    );
+    envScene.add(groundBounce);
+
+    const sunPos = new THREE.Vector3(
       this.currentMap.sunPosition.x,
       this.currentMap.sunPosition.y,
       this.currentMap.sunPosition.z
+    ).normalize().multiplyScalar(16);
+    const sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(2.2, 12, 8),
+      new THREE.MeshBasicMaterial({ color: this.currentMap.sunColor })
     );
+    sunDisc.position.copy(sunPos);
+    envScene.add(sunDisc);
+
+    const envHemi = new THREE.HemisphereLight(
+      this.currentMap.skyTopColor,
+      this.currentMap.groundColor,
+      1.4
+    );
+    envScene.add(envHemi);
+    const envSun = new THREE.DirectionalLight(this.currentMap.sunColor, 2.4);
+    envSun.position.copy(sunPos);
     envScene.add(envSun);
 
     const rt = pmrem.fromScene(envScene, 0.04);
     this.scene.environment?.dispose();
     this.scene.environment = rt.texture;
+    skyDome.geometry.dispose();
+    (skyDome.material as THREE.Material).dispose();
+    groundBounce.geometry.dispose();
+    (groundBounce.material as THREE.Material).dispose();
+    sunDisc.geometry.dispose();
+    (sunDisc.material as THREE.Material).dispose();
     pmrem.dispose();
   }
 
   update(dt: number): void {
     if (this.skyUniforms) {
       this.skyUniforms.uTime.value += dt;
+    }
+    if (this.hazeUniforms) {
+      this.hazeUniforms.uTime.value += dt;
     }
   }
 
@@ -280,5 +334,54 @@ export class SceneManager {
 
     this.skyMesh = new THREE.Mesh(geo, mat);
     this.scene.add(this.skyMesh);
+
+    // Lightweight volumetric ground haze & sun-scatter layer (preserves close-range combat visibility)
+    if (this.hazeMesh) {
+      this.scene.remove(this.hazeMesh);
+      this.hazeMesh.geometry.dispose();
+      (this.hazeMesh.material as THREE.Material).dispose();
+    }
+    const hazeRadius = map.arenaHalfSize * 2.4;
+    const hazeGeo = new THREE.PlaneGeometry(hazeRadius * 2, hazeRadius * 2);
+    hazeGeo.rotateX(-Math.PI / 2);
+    this.hazeUniforms = {
+      uFogColor: { value: new THREE.Color(map.fogColor) },
+      uSunColor: { value: new THREE.Color(map.sunColor) },
+      uDensity: {
+        value: weather === 'fog' ? 0.28 : weather === 'rain' ? 0.2 : weather === 'cloudy' ? 0.14 : 0.1
+      },
+      uTime: { value: 0 }
+    };
+    const hazeMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      uniforms: this.hazeUniforms,
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uFogColor;
+        uniform vec3 uSunColor;
+        uniform float uDensity;
+        uniform float uTime;
+        varying vec3 vWorld;
+        void main() {
+          float dist = length(vWorld.xz);
+          float ring = smoothstep(14.0, 58.0, dist) * (1.0 - smoothstep(95.0, 140.0, dist));
+          float drift = 0.82 + 0.18 * sin(vWorld.x * 0.06 + uTime * 0.25) * cos(vWorld.z * 0.06 - uTime * 0.18);
+          vec3 col = mix(uFogColor, uSunColor, 0.18);
+          gl_FragColor = vec4(col, ring * drift * uDensity);
+        }
+      `
+    });
+    this.hazeMesh = new THREE.Mesh(hazeGeo, hazeMat);
+    this.hazeMesh.position.y = 2.2;
+    this.scene.add(this.hazeMesh);
   }
 }

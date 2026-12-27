@@ -6,6 +6,8 @@ export interface CharacterTextureSet {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
+  metalnessMap: THREE.CanvasTexture;
 }
 
 const cache = new Map<string, CharacterTextureSet>();
@@ -28,7 +30,7 @@ function clampByte(v: number): number {
 export function getCharacterTextureSet(
   kind: CharacterSurfaceKind,
   baseHex: string,
-  size = 128
+  size = 256
 ): CharacterTextureSet {
   const key = `${kind}:${baseHex}:${size}`;
   const existing = cache.get(key);
@@ -38,15 +40,21 @@ export function getCharacterTextureSet(
   const aCan = document.createElement('canvas');
   const rCan = document.createElement('canvas');
   const nCan = document.createElement('canvas');
-  aCan.width = rCan.width = nCan.width = size;
-  aCan.height = rCan.height = nCan.height = size;
+  const aoCan = document.createElement('canvas');
+  const mCan = document.createElement('canvas');
+  aCan.width = rCan.width = nCan.width = aoCan.width = mCan.width = size;
+  aCan.height = rCan.height = nCan.height = aoCan.height = mCan.height = size;
 
   const aCtx = aCan.getContext('2d')!;
   const rCtx = rCan.getContext('2d')!;
   const nCtx = nCan.getContext('2d')!;
+  const aoCtx = aoCan.getContext('2d')!;
+  const mCtx = mCan.getContext('2d')!;
   const aImg = aCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
   const nImg = nCtx.createImageData(size, size);
+  const aoImg = aoCtx.createImageData(size, size);
+  const mImg = mCtx.createImageData(size, size);
   const heights = new Float32Array(size * size);
 
   const seed = kind === 'ripstop' ? 17 : kind === 'cordura' ? 43 : kind === 'leather' ? 79 : 103;
@@ -102,6 +110,14 @@ export function getCharacterTextureSet(
       const rb = clampByte(rough);
       rImg.data[p] = rImg.data[p + 1] = rImg.data[p + 2] = rb;
       rImg.data[p + 3] = 255;
+
+      const aoVal = clampByte(150 + h * 105);
+      aoImg.data[p] = aoImg.data[p + 1] = aoImg.data[p + 2] = aoVal;
+      aoImg.data[p + 3] = 255;
+
+      const mVal = kind === 'composite' ? clampByte(70 + h * 65) : kind === 'cordura' ? 28 : 10;
+      mImg.data[p] = mImg.data[p + 1] = mImg.data[p + 2] = mVal;
+      mImg.data[p + 3] = 255;
     }
   }
 
@@ -132,6 +148,8 @@ export function getCharacterTextureSet(
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
   nCtx.putImageData(nImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  mCtx.putImageData(mImg, 0, 0);
 
   const makeTex = (c: HTMLCanvasElement, srgb: boolean) => {
     const t = new THREE.CanvasTexture(c);
@@ -139,13 +157,16 @@ export function getCharacterTextureSet(
     t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(2, 2);
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.channel = 0;
     return t;
   };
 
   const set: CharacterTextureSet = {
     map: makeTex(aCan, true),
     normalMap: makeTex(nCan, false),
-    roughnessMap: makeTex(rCan, false)
+    roughnessMap: makeTex(rCan, false),
+    aoMap: makeTex(aoCan, false),
+    metalnessMap: makeTex(mCan, false)
   };
   cache.set(key, set);
   return set;

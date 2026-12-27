@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import type { AdvancedGraphicsSettings, MapBoxDef, MapBoxMaterial, MapConfig } from '@operation-strike/shared';
 import { GRAPHICS_PRESETS } from '@operation-strike/shared';
 import {
@@ -43,6 +44,7 @@ export class MapBuilder {
   private dustVelocities: Float32Array | null = null;
   private dustArenaHalf = 48;
   private rainLines: THREE.LineSegments | null = null;
+  private reflectors: Reflector[] = [];
   private windShaders: Array<{ uniforms: { uWindTime: { value: number } } }> = [];
 
   constructor(scene: THREE.Scene) {
@@ -138,9 +140,41 @@ export class MapBuilder {
     // 4. Realistic Trees, Grass Clumps, Bushes & Scattered Rocks/Debris
     this.buildVegetationAndDebris(map, texRes, aniso, shadowsEnabled, rand);
 
-    // 5. Atmospheric Floating Dust Particles & Optional Weather Rain
+    // 5. Atmospheric Floating Dust Particles, Weather Rain & Selective Planar Reflections
     this.buildDustParticles(map);
     this.buildWeatherEffects(map);
+    this.buildPlanarReflections(map);
+  }
+
+  private buildPlanarReflections(map: MapConfig): void {
+    if (this.advanced.reflections === 'off') return;
+    const res = this.advanced.reflections === 'high' ? 512 : 256;
+
+    if (map.id === 'urban_combat') {
+      // Rain-slick asphalt puddle near central plaza intersection
+      const puddle = new Reflector(new THREE.CircleGeometry(4.2, 24), {
+        clipBias: 0.003,
+        textureWidth: res,
+        textureHeight: res,
+        color: 0x4f5c66
+      });
+      puddle.rotation.x = -Math.PI / 2;
+      puddle.position.set(0, 0.025, 8);
+      this.mapGroup.add(puddle);
+      this.reflectors.push(puddle);
+    } else if (map.id === 'military_base') {
+      // Polished epoxy concrete floor inside North Hangar
+      const hangarFloor = new Reflector(new THREE.PlaneGeometry(11, 7), {
+        clipBias: 0.003,
+        textureWidth: res,
+        textureHeight: res,
+        color: 0x464d48
+      });
+      hangarFloor.rotation.x = -Math.PI / 2;
+      hangarFloor.position.set(-20, 0.024, -15);
+      this.mapGroup.add(hangarFloor);
+      this.reflectors.push(hangarFloor);
+    }
   }
 
   private buildWeatherEffects(map: MapConfig): void {
@@ -197,6 +231,8 @@ export class MapBuilder {
       normalMap: pbr.normalMap,
       normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: pbr.roughnessMap,
+      aoMap: pbr.aoMap,
+      aoMapIntensity: this.advanced.ambientOcclusion === 'high' ? 0.75 : 0.45,
       roughness: this.advanced.reflections === 'high' ? 0.86 : 0.94,
       metalness: 0.03
     });
@@ -246,6 +282,8 @@ export class MapBuilder {
         normalMap: pbr.normalMap,
         normalScale: new THREE.Vector2(0.9, 0.9),
         roughnessMap: pbr.roughnessMap,
+        aoMap: pbr.aoMap,
+        aoMapIntensity: 0.65,
         roughness: 0.88,
         metalness: 0.04,
         polygonOffset: true,
@@ -786,20 +824,38 @@ export class MapBuilder {
       positions[i * 3] = (Math.random() * 2 - 1) * half;
       positions[i * 3 + 1] = 0.6 + Math.random() * 9.5;
       positions[i * 3 + 2] = (Math.random() * 2 - 1) * half;
-      velocities[i * 3] = 0.35 + Math.random() * 0.55;
-      velocities[i * 3 + 1] = (Math.random() - 0.5) * 0.12;
-      velocities[i * 3 + 2] = (Math.random() - 0.3) * 0.35;
+      if (map.id === 'desert_battlefield') {
+        velocities[i * 3] = 1.25 + Math.random() * 1.1;
+        velocities[i * 3 + 1] = (Math.random() - 0.5) * 0.16;
+        velocities[i * 3 + 2] = 0.35 + Math.random() * 0.45;
+      } else if (map.id === 'forest_outpost') {
+        velocities[i * 3] = 0.22 + Math.random() * 0.35;
+        velocities[i * 3 + 1] = -0.22 - Math.random() * 0.25;
+        velocities[i * 3 + 2] = (Math.random() - 0.4) * 0.28;
+      } else {
+        velocities[i * 3] = 0.35 + Math.random() * 0.55;
+        velocities[i * 3 + 1] = (Math.random() - 0.5) * 0.12;
+        velocities[i * 3 + 2] = (Math.random() - 0.3) * 0.35;
+      }
     }
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const pColor =
+      map.id === 'desert_battlefield'
+        ? '#ebd09c'
+        : map.id === 'forest_outpost'
+          ? '#9cb874'
+          : map.id === 'urban_combat'
+            ? '#c2c8cf'
+            : '#dce6e0';
     const mat = new THREE.PointsMaterial({
-      size: map.id === 'desert_battlefield' ? 0.24 : 0.16,
+      size: map.id === 'desert_battlefield' ? 0.25 : map.id === 'forest_outpost' ? 0.2 : 0.16,
       map: createDustSpriteTexture(),
       transparent: true,
-      opacity: map.id === 'desert_battlefield' ? 0.42 : 0.26,
+      opacity: map.id === 'desert_battlefield' ? 0.45 : map.id === 'forest_outpost' ? 0.34 : 0.26,
       depthWrite: false,
-      color: map.id === 'desert_battlefield' ? '#ebd6b0' : '#dce6e0'
+      color: pColor
     });
 
     this.dustPoints = new THREE.Points(geo, mat);
@@ -906,6 +962,9 @@ export class MapBuilder {
       normalMap: pbr.normalMap,
       normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: pbr.roughnessMap,
+      aoMap: pbr.aoMap,
+      aoMapIntensity: this.advanced.ambientOcclusion === 'high' ? 0.8 : 0.5,
+      metalnessMap: type === 'metal' || type === 'crate' ? pbr.metalnessMap : null,
       roughness: cfg.rough,
       metalness: cfg.metal
     });
@@ -923,6 +982,8 @@ export class MapBuilder {
       t.map.dispose();
       t.normalMap.dispose();
       t.roughnessMap.dispose();
+      t.aoMap.dispose();
+      t.metalnessMap.dispose();
     }
     this.textureCache.clear();
   }
@@ -932,6 +993,10 @@ export class MapBuilder {
     this.dustPoints = null;
     this.dustVelocities = null;
     this.rainLines = null;
+    for (const r of this.reflectors) {
+      r.dispose();
+    }
+    this.reflectors = [];
     const cachedMats = new Set<THREE.Material>(this.materialCache.values());
     while (this.mapGroup.children.length > 0) {
       const child = this.mapGroup.children[0];

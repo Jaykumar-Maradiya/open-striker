@@ -2,9 +2,42 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import type { AdvancedGraphicsSettings, GraphicsQuality } from '@operation-strike/shared';
+import type { AdvancedGraphicsSettings, GraphicsQuality, MapId } from '@operation-strike/shared';
 import { GRAPHICS_PRESETS } from '@operation-strike/shared';
+
+const ColorGradingShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uContrast: { value: 1.04 },
+    uSaturation: { value: 1.04 },
+    uWarmth: { value: 0.02 }
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uWarmth;
+    varying vec2 vUv;
+    void main() {
+      vec4 tex = texture2D(tDiffuse, vUv);
+      vec3 col = (tex.rgb - 0.5) * uContrast + 0.5;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+      col.r += uWarmth * 0.6;
+      col.b -= uWarmth * 0.6;
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
+    }
+  `
+};
 
 export class RendererManager {
   readonly renderer: THREE.WebGLRenderer;
@@ -15,6 +48,8 @@ export class RendererManager {
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private gradingPass: ShaderPass | null = null;
+  private gradingPreset = { contrast: 1.04, saturation: 1.03, warmth: 0.02 };
 
   constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality, advanced?: AdvancedGraphicsSettings) {
     this.canvas = canvas;
@@ -85,6 +120,21 @@ export class RendererManager {
     this.applyCanvasPostFilters();
   }
 
+  setMapColorGrading(mapId: MapId): void {
+    const presets: Record<MapId, { contrast: number; saturation: number; warmth: number }> = {
+      military_base: { contrast: 1.04, saturation: 1.03, warmth: 0.02 },
+      desert_battlefield: { contrast: 1.06, saturation: 1.08, warmth: 0.055 },
+      forest_outpost: { contrast: 1.03, saturation: 1.06, warmth: -0.015 },
+      urban_combat: { contrast: 1.07, saturation: 0.96, warmth: -0.035 }
+    };
+    this.gradingPreset = presets[mapId] ?? presets.military_base;
+    if (this.gradingPass) {
+      this.gradingPass.uniforms.uContrast.value = this.gradingPreset.contrast;
+      this.gradingPass.uniforms.uSaturation.value = this.gradingPreset.saturation;
+      this.gradingPass.uniforms.uWarmth.value = this.gradingPreset.warmth;
+    }
+  }
+
   setAccessibilityFilter(colorblindMode: string): void {
     if (colorblindMode === 'protanopia') {
       this.colorblindFilter = 'sepia(0.22) hue-rotate(-14deg) saturate(1.15)';
@@ -133,6 +183,11 @@ export class RendererManager {
         );
         this.composer.addPass(this.renderPass);
         this.composer.addPass(this.bloomPass);
+        this.gradingPass = new ShaderPass(ColorGradingShader);
+        this.gradingPass.uniforms.uContrast.value = this.gradingPreset.contrast;
+        this.gradingPass.uniforms.uSaturation.value = this.gradingPreset.saturation;
+        this.gradingPass.uniforms.uWarmth.value = this.gradingPreset.warmth;
+        this.composer.addPass(this.gradingPass);
         this.composer.addPass(new OutputPass());
         this.composer.setPixelRatio(this.renderer.getPixelRatio());
       } else if (this.renderPass) {

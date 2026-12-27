@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 
-export type WeaponSurfaceKind = 'gunmetal' | 'polymer' | 'wood';
+export type WeaponSurfaceKind = 'gunmetal' | 'polymer' | 'wood' | 'rubber';
 
 export interface WeaponTextureSet {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
+  metalnessMap: THREE.CanvasTexture;
 }
 
 const cache = new Map<string, WeaponTextureSet>();
@@ -28,7 +30,7 @@ function clampByte(v: number): number {
 export function getWeaponTextureSet(
   kind: WeaponSurfaceKind,
   baseHex: string,
-  size = 128
+  size = 256
 ): WeaponTextureSet {
   const key = `${kind}:${baseHex}:${size}`;
   const existing = cache.get(key);
@@ -38,18 +40,24 @@ export function getWeaponTextureSet(
   const aCan = document.createElement('canvas');
   const rCan = document.createElement('canvas');
   const nCan = document.createElement('canvas');
-  aCan.width = rCan.width = nCan.width = size;
-  aCan.height = rCan.height = nCan.height = size;
+  const aoCan = document.createElement('canvas');
+  const mCan = document.createElement('canvas');
+  aCan.width = rCan.width = nCan.width = aoCan.width = mCan.width = size;
+  aCan.height = rCan.height = nCan.height = aoCan.height = mCan.height = size;
 
   const aCtx = aCan.getContext('2d')!;
   const rCtx = rCan.getContext('2d')!;
   const nCtx = nCan.getContext('2d')!;
+  const aoCtx = aoCan.getContext('2d')!;
+  const mCtx = mCan.getContext('2d')!;
   const aImg = aCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
   const nImg = nCtx.createImageData(size, size);
+  const aoImg = aoCtx.createImageData(size, size);
+  const mImg = mCtx.createImageData(size, size);
   const heights = new Float32Array(size * size);
 
-  const seed = kind === 'gunmetal' ? 11 : kind === 'polymer' ? 37 : 73;
+  const seed = kind === 'gunmetal' ? 11 : kind === 'polymer' ? 37 : kind === 'rubber' ? 53 : 73;
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -77,6 +85,12 @@ export function getWeaponTextureSet(
         h = 0.5 + (stipple - 0.5) * 0.35 + dimple;
         shade = (stipple - 0.5) * 22 + dimple * 26;
         rough = 205 + (stipple - 0.5) * 30;
+      } else if (kind === 'rubber') {
+        const rib = Math.sin(ny * size * 0.7) * 0.25;
+        const grit = hash2D(x, y, seed) * 0.22;
+        h = 0.5 + rib + grit;
+        shade = rib * 20 + (grit - 0.11) * 18;
+        rough = 230 + (grit - 0.11) * 20;
       } else {
         // Classic walnut wood grain
         const grain = Math.sin((nx * 14 + Math.sin(ny * 6) * 0.6) * Math.PI) * 0.5 + 0.5;
@@ -95,6 +109,14 @@ export function getWeaponTextureSet(
       const rb = clampByte(rough);
       rImg.data[p] = rImg.data[p + 1] = rImg.data[p + 2] = rb;
       rImg.data[p + 3] = 255;
+
+      const aoVal = clampByte(155 + h * 100);
+      aoImg.data[p] = aoImg.data[p + 1] = aoImg.data[p + 2] = aoVal;
+      aoImg.data[p + 3] = 255;
+
+      const mVal = kind === 'gunmetal' ? clampByte(175 + (h - 0.5) * 80) : 12;
+      mImg.data[p] = mImg.data[p + 1] = mImg.data[p + 2] = mVal;
+      mImg.data[p + 3] = 255;
     }
   }
 
@@ -125,19 +147,24 @@ export function getWeaponTextureSet(
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
   nCtx.putImageData(nImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  mCtx.putImageData(mImg, 0, 0);
 
   const makeTex = (c: HTMLCanvasElement, srgb: boolean) => {
     const t = new THREE.CanvasTexture(c);
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.channel = 0;
     return t;
   };
 
   const set: WeaponTextureSet = {
     map: makeTex(aCan, true),
     normalMap: makeTex(nCan, false),
-    roughnessMap: makeTex(rCan, false)
+    roughnessMap: makeTex(rCan, false),
+    aoMap: makeTex(aoCan, false),
+    metalnessMap: makeTex(mCan, false)
   };
   cache.set(key, set);
   return set;

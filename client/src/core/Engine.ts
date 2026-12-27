@@ -448,7 +448,12 @@ export class Engine {
   }
 
   private wireCallbacks(): void {
-    this.player.onFootstep = (sprinting) => this.audio.playFootstep(sprinting);
+    this.player.onFootstep = (sprinting) => {
+      this.audio.playFootstep(sprinting);
+      if (sprinting) {
+        this.weapons.spawnFootstepDust(this.player.position, 2);
+      }
+    };
 
     this.input.onToggleCamera = () => {
       if (this.appState !== 'practice' && this.appState !== 'multiplayer') return;
@@ -715,6 +720,7 @@ export class Engine {
   private setupMenuScene(): void {
     this.currentMap = MAPS.military_base;
     this.sceneMgr.applyMapAtmosphere(this.currentMap);
+    this.rendererMgr.setMapColorGrading(this.currentMap.id);
     this.mapBuilder.build(this.currentMap);
     this.weapons.setViewModelVisible(false);
     this.rebuildMenuPreview(this.store.prefs.selectedCharacterId);
@@ -986,6 +992,7 @@ export class Engine {
     // Show selected map in 3D background!
     this.currentMap = MAPS[snapshot.mapId];
     this.sceneMgr.applyMapAtmosphere(this.currentMap);
+    this.rendererMgr.setMapColorGrading(this.currentMap.id);
     this.mapBuilder.build(this.currentMap);
     this.rebuildMenuPreview(this.store.prefs.selectedCharacterId);
 
@@ -1027,6 +1034,7 @@ export class Engine {
     this.practiceSaveTimer = 0;
 
     this.sceneMgr.applyMapAtmosphere(this.currentMap);
+    this.rendererMgr.setMapColorGrading(this.currentMap.id);
     this.mapBuilder.build(this.currentMap);
 
     const spawn = this.currentMap.spawns.alpha[0];
@@ -1093,6 +1101,7 @@ export class Engine {
     const spawn = me ? me.position : this.currentMap.spawns.alpha[0];
 
     this.sceneMgr.applyMapAtmosphere(this.currentMap);
+    this.rendererMgr.setMapColorGrading(this.currentMap.id);
     this.mapBuilder.build(this.currentMap);
     this.physics.loadMap(this.currentMap, spawn);
     this.player.reset(spawn, me ? me.yaw : 0);
@@ -1129,6 +1138,7 @@ export class Engine {
       if (this.currentMap.id !== snapshot.mapId) {
         this.currentMap = MAPS[snapshot.mapId];
         this.sceneMgr.applyMapAtmosphere(this.currentMap);
+        this.rendererMgr.setMapColorGrading(this.currentMap.id);
         this.mapBuilder.build(this.currentMap);
       }
       this.ui.setLobbyState(
@@ -1413,6 +1423,7 @@ export class Engine {
         this.audio.playJumpLand(false);
       } else if (!this.wasGrounded && this.player.grounded) {
         this.audio.playJumpLand(true);
+        this.weapons.spawnFootstepDust(this.player.position, 3);
       }
       this.wasGrounded = this.player.grounded;
 

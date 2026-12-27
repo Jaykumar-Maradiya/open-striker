@@ -21,6 +21,8 @@ export interface PbrTextureSet {
   map: THREE.CanvasTexture;
   normalMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
+  aoMap: THREE.CanvasTexture;
+  metalnessMap: THREE.CanvasTexture;
 }
 
 function hash2D(x: number, y: number, seed: number): number {
@@ -96,6 +98,18 @@ export function createPbrTextureSet(
   normalCanvas.height = size;
   const nCtx = normalCanvas.getContext('2d')!;
   const nImg = nCtx.createImageData(size, size);
+
+  const aoCanvas = document.createElement('canvas');
+  aoCanvas.width = size;
+  aoCanvas.height = size;
+  const aoCtx = aoCanvas.getContext('2d')!;
+  const aoImg = aoCtx.createImageData(size, size);
+
+  const metalCanvas = document.createElement('canvas');
+  metalCanvas.width = size;
+  metalCanvas.height = size;
+  const mCtx = metalCanvas.getContext('2d')!;
+  const mImg = mCtx.createImageData(size, size);
 
   const heightField = new Float32Array(size * size);
   const seed = kind.split('').reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7);
@@ -212,6 +226,25 @@ export function createPbrTextureSet(
       rImg.data[p + 1] = rByte;
       rImg.data[p + 2] = rByte;
       rImg.data[p + 3] = 255;
+
+      // Ambient Occlusion: darken crevices (low heightField) while keeping peaks bright
+      const aoVal = clampByte(148 + h * 107);
+      aoImg.data[p] = aoVal;
+      aoImg.data[p + 1] = aoVal;
+      aoImg.data[p + 2] = aoVal;
+      aoImg.data[p + 3] = 255;
+
+      // Metalness map: metallic wear on metal/crate surfaces, matte dielectric on soil/grass/concrete
+      const metalByte =
+        kind === 'metal'
+          ? clampByte(165 + (h - 0.5) * 90)
+          : kind === 'crate'
+            ? clampByte(h > 0.62 ? 120 : 18)
+            : 8;
+      mImg.data[p] = metalByte;
+      mImg.data[p + 1] = metalByte;
+      mImg.data[p + 2] = metalByte;
+      mImg.data[p + 3] = 255;
     }
   }
 
@@ -253,6 +286,8 @@ export function createPbrTextureSet(
   aCtx.putImageData(aImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
   nCtx.putImageData(nImg, 0, 0);
+  aoCtx.putImageData(aoImg, 0, 0);
+  mCtx.putImageData(mImg, 0, 0);
 
   const setupTex = (canvas: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture => {
     const tex = new THREE.CanvasTexture(canvas);
@@ -261,13 +296,16 @@ export function createPbrTextureSet(
     tex.repeat.set(repeatX, repeatY);
     tex.anisotropy = anisotropy;
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    tex.channel = 0;
     return tex;
   };
 
   return {
     map: setupTex(albedoCanvas, true),
     normalMap: setupTex(normalCanvas, false),
-    roughnessMap: setupTex(roughCanvas, false)
+    roughnessMap: setupTex(roughCanvas, false),
+    aoMap: setupTex(aoCanvas, false),
+    metalnessMap: setupTex(metalCanvas, false)
   };
 }
 
