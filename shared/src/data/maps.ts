@@ -68,6 +68,37 @@ function makePerimeterWalls(half: number, h: number, material: MapBoxMaterial): 
   ];
 }
 
+/**
+ * Creates a hollow, enterable 4-wall building with two opposite 3.2m doorways and a roof slab.
+ */
+function makeEnterableBuilding(
+  prefix: string,
+  x: number,
+  z: number,
+  w: number,
+  h: number,
+  d: number,
+  wallMat: MapBoxMaterial,
+  roofMat: MapBoxMaterial = wallMat
+): MapBoxDef[] {
+  const t = 0.85;
+  const doorW = Math.min(3.2, w * 0.42);
+  const segW = Math.max(1.0, (w - doorW) / 2);
+  const offsetX = doorW / 2 + segW / 2;
+  return [
+    // North & South walls with center doorways
+    { id: `${prefix}-nw`, x: x - offsetX, y: h / 2, z: z - d / 2 + t / 2, w: segW, h, d: t, material: wallMat },
+    { id: `${prefix}-ne`, x: x + offsetX, y: h / 2, z: z - d / 2 + t / 2, w: segW, h, d: t, material: wallMat },
+    { id: `${prefix}-sw`, x: x - offsetX, y: h / 2, z: z + d / 2 - t / 2, w: segW, h, d: t, material: wallMat },
+    { id: `${prefix}-se`, x: x + offsetX, y: h / 2, z: z + d / 2 - t / 2, w: segW, h, d: t, material: wallMat },
+    // Solid West & East side walls
+    { id: `${prefix}-w`, x: x - w / 2 + t / 2, y: h / 2, z, w: t, h, d: d - t * 2, material: wallMat },
+    { id: `${prefix}-e`, x: x + w / 2 - t / 2, y: h / 2, z, w: t, h, d: d - t * 2, material: wallMat },
+    // Roof slab
+    { id: `${prefix}-roof`, x, y: h + 0.35, z, w: w + 0.4, h: 0.7, d: d + 0.4, material: roofMat }
+  ];
+}
+
 export const MAPS: Record<MapId, MapConfig> = {
   military_base: {
     id: 'military_base',
@@ -100,9 +131,9 @@ export const MAPS: Record<MapId, MapConfig> = {
       { id: 'hangar-s1', x: 20, y: 3.5, z: 20, w: 14, h: 7, d: 1.4, material: 'metal' },
       { id: 'hangar-s2', x: 20, y: 3.5, z: 10, w: 14, h: 7, d: 1.4, material: 'metal' },
       { id: 'hangar-s-roof', x: 20, y: 7.2, z: 15, w: 15, h: 0.7, d: 12, material: 'metal' },
-      // Barracks blocks
-      { id: 'barracks-ne', x: 24, y: 2.5, z: -22, w: 12, h: 5, d: 8, material: 'concrete' },
-      { id: 'barracks-sw', x: -24, y: 2.5, z: 22, w: 12, h: 5, d: 8, material: 'concrete' },
+      // Enterable Barracks Compounds
+      ...makeEnterableBuilding('barracks-ne', 24, -22, 12, 5, 8, 'concrete', 'metal'),
+      ...makeEnterableBuilding('barracks-sw', -24, 22, 12, 5, 8, 'concrete', 'metal'),
       // Tactical Shipping Containers
       { id: 'cont-1', x: -16, y: 1.6, z: 4, w: 3, h: 3.2, d: 8, material: 'metal', color: '#455947' },
       { id: 'cont-2', x: 16, y: 1.6, z: -4, w: 3, h: 3.2, d: 8, material: 'metal', color: '#7a4b38' },
@@ -193,11 +224,11 @@ export const MAPS: Record<MapId, MapConfig> = {
       { id: 'ruin-n', x: 0, y: 2.2, z: -9, w: 12, h: 4.4, d: 1.6, material: 'sandstone' },
       { id: 'ruin-s', x: 0, y: 2.2, z: 9, w: 12, h: 4.4, d: 1.6, material: 'sandstone' },
       { id: 'ruin-c', x: 0, y: 1.2, z: 0, w: 4, h: 2.4, d: 4, material: 'sandstone' },
-      // Adobe Compounds
+      // Adobe Compounds (NE & SW enterable with doorways)
       { id: 'adobe-nw', x: -24, y: 3, z: -24, w: 14, h: 6, d: 10, material: 'sandstone' },
       { id: 'adobe-se', x: 24, y: 3, z: 24, w: 14, h: 6, d: 10, material: 'sandstone' },
-      { id: 'adobe-ne', x: 26, y: 2.5, z: -20, w: 10, h: 5, d: 12, material: 'sandstone' },
-      { id: 'adobe-sw', x: -26, y: 2.5, z: 20, w: 10, h: 5, d: 12, material: 'sandstone' },
+      ...makeEnterableBuilding('adobe-ne', 26, -20, 10, 5, 12, 'sandstone'),
+      ...makeEnterableBuilding('adobe-sw', -26, 20, 10, 5, 12, 'sandstone'),
       // Sandbag defensive lines
       { id: 'dsb-1', x: -14, y: 0.8, z: 0, w: 1.5, h: 1.6, d: 9, material: 'sandbag' },
       { id: 'dsb-2', x: 14, y: 0.8, z: 0, w: 1.5, h: 1.6, d: 9, material: 'sandbag' },
@@ -280,9 +311,9 @@ export const MAPS: Record<MapId, MapConfig> = {
       // Timber Outposts
       { id: 'outpost-n', x: -18, y: 2.4, z: -22, w: 10, h: 4.8, d: 8, material: 'wood' },
       { id: 'outpost-s', x: 18, y: 2.4, z: 22, w: 10, h: 4.8, d: 8, material: 'wood' },
-      // Concrete Radar Bunkers
-      { id: 'bunker-e', x: 24, y: 2, z: -16, w: 9, h: 4, d: 9, material: 'concrete' },
-      { id: 'bunker-w', x: -24, y: 2, z: 16, w: 9, h: 4, d: 9, material: 'concrete' },
+      // Enterable Concrete Radar Bunkers
+      ...makeEnterableBuilding('bunker-e', 24, -16, 9, 4, 9, 'concrete', 'metal'),
+      ...makeEnterableBuilding('bunker-w', -24, 16, 9, 4, 9, 'concrete', 'metal'),
       // Fallen logs & tactical cover
       { id: 'log-1', x: -14, y: 0.75, z: -4, w: 1.4, h: 1.5, d: 7, material: 'wood' },
       { id: 'log-2', x: 14, y: 0.75, z: 4, w: 1.4, h: 1.5, d: 7, material: 'wood' },
@@ -373,11 +404,11 @@ export const MAPS: Record<MapId, MapConfig> = {
     ambientIntensity: 0.78,
     boxes: [
       ...makePerimeterWalls(46, 6, 'concrete'),
-      // Four Corner City Buildings
-      { id: 'bldg-nw', x: -24, y: 5, z: -24, w: 16, h: 10, d: 16, material: 'brick' },
+      // Four Corner City Buildings (NW & SE have enterable ground-floor lobbies)
+      ...makeEnterableBuilding('bldg-nw', -24, -24, 16, 10, 16, 'brick', 'concrete'),
       { id: 'bldg-ne', x: 24, y: 6, z: -24, w: 16, h: 12, d: 16, material: 'concrete' },
       { id: 'bldg-sw', x: -24, y: 5.5, z: 24, w: 16, h: 11, d: 16, material: 'concrete' },
-      { id: 'bldg-se', x: 24, y: 4.5, z: 24, w: 16, h: 9, d: 16, material: 'brick' },
+      ...makeEnterableBuilding('bldg-se', 24, 24, 16, 9, 16, 'brick', 'concrete'),
       // Central Plaza Monument & Kiosks
       { id: 'plaza-c', x: 0, y: 2, z: 0, w: 5, h: 4, d: 5, material: 'concrete' },
       { id: 'kiosk-1', x: -10, y: 1.6, z: -10, w: 4, h: 3.2, d: 4, material: 'metal', color: '#454e57' },

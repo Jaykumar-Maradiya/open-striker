@@ -21,9 +21,12 @@ export class HUDManager {
   private minimapCtx: CanvasRenderingContext2D | null = null;
   private cachedMapCanvas: HTMLCanvasElement | null = null;
   private cachedMapId = '';
+  private radarPings: Array<{ x: number; z: number; expiresAt: number }> = [];
+  private tacticalPings: Array<{ x: number; z: number; label: string; expiresAt: number }> = [];
   private killFeed: KillFeedEntry[] = [];
   private hitmarkerTimeout: number | null = null;
   private damageTimeout: number | null = null;
+  private subtitleTimeout: number | null = null;
 
   // Cached DOM refs & last-rendered values to avoid 60fps DOM thrashing
   private elHpVal: HTMLElement | null = null;
@@ -71,7 +74,29 @@ export class HUDManager {
       <div id="hud-adaptive-toast" class="adaptive-toast hidden"></div>
       <div id="hud-container" class="hidden">
         <div id="hud-damage" class="damage-vignette"></div>
-        <div id="hud-scope" class="sniper-scope hidden"></div>
+        <div id="hud-scope" class="sniper-scope hidden">
+          <div class="scope-lens">
+            <svg viewBox="0 0 200 200" class="scope-reticle" aria-hidden="true">
+              <circle cx="100" cy="100" r="92" fill="none" stroke="rgba(200,225,210,0.4)" stroke-width="0.9"/>
+              <line x1="8" y1="100" x2="88" y2="100" stroke="rgba(220,240,225,0.75)" stroke-width="0.7"/>
+              <line x1="112" y1="100" x2="192" y2="100" stroke="rgba(220,240,225,0.75)" stroke-width="0.7"/>
+              <line x1="100" y1="8" x2="100" y2="88" stroke="rgba(220,240,225,0.75)" stroke-width="0.7"/>
+              <line x1="100" y1="112" x2="100" y2="192" stroke="rgba(220,240,225,0.75)" stroke-width="0.7"/>
+              <line x1="88" y1="100" x2="112" y2="100" stroke="rgba(220,240,225,0.45)" stroke-width="0.45"/>
+              <line x1="100" y1="88" x2="100" y2="112" stroke="rgba(220,240,225,0.45)" stroke-width="0.45"/>
+              <circle cx="100" cy="100" r="1.4" fill="#ff5e3a"/>
+              <circle cx="80" cy="100" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="60" cy="100" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="120" cy="100" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="140" cy="100" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="100" cy="80" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="100" cy="60" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="100" cy="120" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="100" cy="140" r="1.1" fill="rgba(220,240,225,0.85)"/>
+              <circle cx="100" cy="160" r="1.1" fill="rgba(220,240,225,0.85)"/>
+            </svg>
+          </div>
+        </div>
 
         <div class="hud-top-bar">
           <span id="hud-alpha" class="hud-score-alpha">0</span>
@@ -99,6 +124,7 @@ export class HUDManager {
         <div id="hud-hitmarker" class="hitmarker"></div>
 
         <div id="hud-banner" class="hud-center-banner hidden"></div>
+        <div id="hud-subtitle" class="hud-subtitle hidden"></div>
         <div id="hud-click-prompt" class="hud-click-prompt hidden">
           CLICK GAME VIEW TO LOCK AIM • [V] FPS/TPS • [R] RELOAD • [TAB] SCOREBOARD • [ESC] PAUSE
         </div>
@@ -231,6 +257,17 @@ export class HUDManager {
     }
   }
 
+  showSubtitle(text: string, durationMs = 1500): void {
+    const el = this.root.querySelector('#hud-subtitle') as HTMLElement | null;
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('hidden');
+    if (this.subtitleTimeout) clearTimeout(this.subtitleTimeout);
+    this.subtitleTimeout = window.setTimeout(() => {
+      el.classList.add('hidden');
+    }, durationMs);
+  }
+
   updateStats(params: {
     health: number;
     maxHealth: number;
@@ -334,7 +371,10 @@ export class HUDManager {
       if (this.elMapName) this.elMapName.textContent = params.mapName.toUpperCase();
     }
 
-    const showScope = params.aiming && params.weaponId === 'sniper_rifle' && params.cameraMode === 'fps';
+    const showScope =
+      params.aiming &&
+      (params.weaponId === 'sniper_rifle' || params.weaponId === 'special_railgun') &&
+      params.cameraMode === 'fps';
     if (showScope !== this.lastShowScope) {
       this.lastShowScope = showScope;
       this.elScope?.classList.toggle('hidden', !showScope);
@@ -415,7 +455,24 @@ export class HUDManager {
       .join('');
   }
 
-  renderMinimap(map: MapConfig, localYaw: number, localTeam: Team, actors: MinimapActor[]): void {
+  pushRadarPing(x: number, z: number): void {
+    this.radarPings.push({ x, z, expiresAt: performance.now() + 1400 });
+    if (this.radarPings.length > 16) this.radarPings.shift();
+  }
+
+  pushTacticalPing(x: number, z: number, label = 'PING'): void {
+    this.tacticalPings.push({ x, z, label, expiresAt: performance.now() + 4500 });
+    if (this.tacticalPings.length > 8) this.tacticalPings.shift();
+  }
+
+  renderMinimap(
+    map: MapConfig,
+    localYaw: number,
+    localTeam: Team,
+    actors: MinimapActor[],
+    rotateWithPlayer = true,
+    objectives: Array<{ label: string; position: Vec3; color: string }> = []
+  ): void {
     const ctx = this.minimapCtx;
     if (!ctx) return;
     const w = 148;
@@ -442,18 +499,91 @@ export class HUDManager {
       this.cachedMapCanvas = off;
     }
 
-    ctx.drawImage(this.cachedMapCanvas, 0, 0);
+    const localActor = actors.find((a) => a.isLocal);
+    const centerX = w / 2;
+    const centerY = h / 2;
+
+    const toRadarXY = (wx: number, wz: number): { x: number; y: number } => {
+      if (!rotateWithPlayer || !localActor) {
+        return {
+          x: (wx + map.arenaHalfSize) * scale,
+          y: (wz + map.arenaHalfSize) * scale
+        };
+      }
+      const dx = (wx - localActor.position.x) * scale * 1.35;
+      const dz = (wz - localActor.position.z) * scale * 1.35;
+      const cos = Math.cos(localYaw);
+      const sin = Math.sin(localYaw);
+      return {
+        x: centerX + (dx * cos - dz * sin),
+        y: centerY + (dx * sin + dz * cos)
+      };
+    };
+
+    ctx.fillStyle = '#0e1310';
+    ctx.fillRect(0, 0, w, h);
+
+    if (rotateWithPlayer && localActor) {
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(localYaw);
+      ctx.scale(1.35, 1.35);
+      const lx = (localActor.position.x + map.arenaHalfSize) * scale;
+      const lz = (localActor.position.z + map.arenaHalfSize) * scale;
+      ctx.drawImage(this.cachedMapCanvas, -lx, -lz);
+      ctx.restore();
+    } else {
+      ctx.drawImage(this.cachedMapCanvas, 0, 0);
+    }
+
+    // Subtle rotating radar sweep beam
+    const now = performance.now();
+    const sweepAngle = (now * 0.0018) % (Math.PI * 2);
+    ctx.save();
+    ctx.translate(centerX, centerY);
+    ctx.strokeStyle = 'rgba(121, 235, 143, 0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(Math.sin(sweepAngle) * 70, -Math.cos(sweepAngle) * 70);
+    ctx.stroke();
+    ctx.restore();
+
+    // Objective / waypoint markers
+    for (const obj of objectives) {
+      const p = toRadarXY(obj.position.x, obj.position.z);
+      const cx = Math.max(8, Math.min(w - 8, p.x));
+      const cy = Math.max(8, Math.min(h - 8, p.y));
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.fillStyle = obj.color;
+      ctx.strokeStyle = '#0c100d';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(0, -6);
+      ctx.lineTo(6, 0);
+      ctx.lineTo(0, 6);
+      ctx.lineTo(-6, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0b0e0c';
+      ctx.font = 'bold 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(obj.label, 0, 0.5);
+      ctx.restore();
+    }
 
     // Draw actors
     for (const a of actors) {
       if (!a.alive) continue;
-      const ax = (a.position.x + map.arenaHalfSize) * scale;
-      const az = (a.position.z + map.arenaHalfSize) * scale;
+      const pos = toRadarXY(a.position.x, a.position.z);
 
       if (a.isLocal) {
         ctx.save();
-        ctx.translate(ax, az);
-        ctx.rotate(-localYaw);
+        ctx.translate(pos.x, pos.y);
+        ctx.rotate(rotateWithPlayer ? 0 : -localYaw);
         ctx.fillStyle = '#f5c75d';
         ctx.beginPath();
         ctx.moveTo(0, -6);
@@ -466,9 +596,54 @@ export class HUDManager {
         const friendly = localTeam !== 'none' && a.team === localTeam;
         ctx.fillStyle = friendly ? '#4fa8f5' : '#e85848';
         ctx.beginPath();
-        ctx.arc(ax, az, 3.2, 0, Math.PI * 2);
+        ctx.arc(pos.x, pos.y, 3.2, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+
+    // Gunfire radar ping rings
+    for (let i = this.radarPings.length - 1; i >= 0; i--) {
+      const p = this.radarPings[i];
+      if (now >= p.expiresAt) {
+        this.radarPings.splice(i, 1);
+        continue;
+      }
+      const t = 1 - (p.expiresAt - now) / 1400;
+      const pt = toRadarXY(p.x, p.z);
+      ctx.strokeStyle = `rgba(232, 88, 72, ${(1 - t) * 0.85})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3 + t * 9, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Tactical teammate pings
+    for (let i = this.tacticalPings.length - 1; i >= 0; i--) {
+      const tp = this.tacticalPings[i];
+      if (now >= tp.expiresAt) {
+        this.tacticalPings.splice(i, 1);
+        continue;
+      }
+      const pt = toRadarXY(tp.x, tp.z);
+      const pulse = 0.6 + 0.4 * Math.sin(now * 0.01);
+      ctx.save();
+      ctx.translate(Math.max(8, Math.min(w - 8, pt.x)), Math.max(8, Math.min(h - 8, pt.y)));
+      ctx.strokeStyle = `rgba(56, 189, 248, ${pulse})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // North compass indicator
+    const northAngle = rotateWithPlayer ? localYaw : 0;
+    const nx = centerX + Math.sin(northAngle) * 63;
+    const ny = centerY - Math.cos(northAngle) * 63;
+    ctx.fillStyle = '#d4a853';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny);
   }
 }

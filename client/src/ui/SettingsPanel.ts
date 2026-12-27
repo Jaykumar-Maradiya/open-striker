@@ -302,6 +302,19 @@ export class SettingsPanel {
             </select>
           </div>
           <div class="form-row">
+            <label>Weather Atmosphere</label>
+            <select data-adv="weather" class="input">
+              ${opt('auto', adv.weather || 'auto', 'Auto (Map Default)')}
+              ${opt('sunny', adv.weather || 'auto', 'Sunny Clear')}
+              ${opt('cloudy', adv.weather || 'auto', 'Overcast / Cloudy')}
+              ${opt('rain', adv.weather || 'auto', 'Light Rain')}
+              ${opt('fog', adv.weather || 'auto', 'Atmospheric Fog')}
+            </select>
+          </div>
+              ${opt('high', adv.effectsQuality, 'High')}
+            </select>
+          </div>
+          <div class="form-row">
             <label>Particle Quality <span class="rec-tag">Rec: ${rec.particleQuality.toUpperCase()}</span></label>
             <select data-adv="particleQuality" class="input">
               ${opt('low', adv.particleQuality, 'Low (Pooled Min)')}
@@ -748,6 +761,10 @@ export class SettingsPanel {
             <label>Ambience Volume: <strong id="val-avol">${Math.round(s.ambientVolume * 100)}%</strong></label>
             <input id="set-avol" type="range" min="0" max="1" step="0.05" value="${s.ambientVolume}" />
           </div>
+          <div class="form-row">
+            <label>Music Volume: <strong id="val-music">${Math.round(s.musicVolume * 100)}%</strong></label>
+            <input id="set-music" type="range" min="0" max="1" step="0.05" value="${s.musicVolume}" />
+          </div>
           <div class="btn-row" style="margin-top:12px;">
             <button id="btn-fullscreen" class="btn">Toggle Fullscreen</button>
             <button id="btn-reset-all" class="btn btn-danger">Reset All Settings</button>
@@ -777,6 +794,9 @@ export class SettingsPanel {
           </div>
           <div class="form-row">
             <label><input id="acc-sub" type="checkbox" ${acc.subtitles ? 'checked' : ''} /> Combat Event Notifications</label>
+          </div>
+          <div class="form-row">
+            <label><input id="acc-rot-map" type="checkbox" ${acc.rotatingMinimap !== false ? 'checked' : ''} /> Rotating Player-Centered Minimap</label>
           </div>
         </div>
       </div>
@@ -893,7 +913,13 @@ export class SettingsPanel {
       this.store.updateSettings({ inputDevice: (e.target as HTMLSelectElement).value as InputDeviceMode });
       this.requestRender();
     });
-    root.querySelector('#btn-reset-keys')?.addEventListener('click', () => {
+    root.querySelector('#btn-reset-keys')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'Confirm Reset Keys?';
+        return;
+      }
       this.cancelKeyCapture();
       this.store.updateSettings({ keyBindings: { ...DEFAULT_KEY_BINDINGS } });
       this.onSettingsSynced();
@@ -972,7 +998,13 @@ export class SettingsPanel {
     root.querySelector('#btn-open-hud-editor')?.addEventListener('click', () => {
       this.onOpenMobileHudEditor(hudProfile);
     });
-    root.querySelector('#btn-reset-mhud')?.addEventListener('click', () => {
+    root.querySelector('#btn-reset-mhud')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'Confirm Reset HUD?';
+        return;
+      }
       if (hudProfile === 'tablet') {
         this.store.updateSettings({ tabletHud: cloneMobileHudLayout(DEFAULT_TABLET_HUD_LAYOUT) });
         this.onNotice('Tablet HUD layout reset to default.');
@@ -1120,6 +1152,9 @@ export class SettingsPanel {
     bindRange('#set-avol', '#val-avol', (v) => `${Math.round(v * 100)}%`, (v) =>
       this.store.updateSettings({ ambientVolume: v })
     );
+    bindRange('#set-music', '#val-music', (v) => `${Math.round(v * 100)}%`, (v) =>
+      this.store.updateSettings({ musicVolume: v })
+    );
     root.querySelector('#acc-cb')?.addEventListener('change', (e) => {
       this.store.updateSettings({
         accessibility: { ...this.store.settings.accessibility, colorblindMode: (e.target as HTMLSelectElement).value as ColorblindMode }
@@ -1132,6 +1167,12 @@ export class SettingsPanel {
     root.querySelector('#acc-hc')?.addEventListener('change', (e) => {
       this.store.updateSettings({
         accessibility: { ...this.store.settings.accessibility, highContrastHud: (e.target as HTMLInputElement).checked }
+      });
+      this.onSettingsSynced();
+    });
+    root.querySelector('#acc-rot-map')?.addEventListener('change', (e) => {
+      this.store.updateSettings({
+        accessibility: { ...this.store.settings.accessibility, rotatingMinimap: (e.target as HTMLInputElement).checked }
       });
       this.onSettingsSynced();
     });
@@ -1160,7 +1201,13 @@ export class SettingsPanel {
         document.exitFullscreen?.().catch(() => {});
       }
     });
-    root.querySelector('#btn-reset-all')?.addEventListener('click', () => {
+    root.querySelector('#btn-reset-all')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'Confirm Reset All?';
+        return;
+      }
       this.cancelKeyCapture();
       this.store.resetAllToDefaults();
       this.draftAdvanced = { ...this.store.settings.advancedGraphics };

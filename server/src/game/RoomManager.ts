@@ -107,7 +107,7 @@ export class RoomManager {
     if (this.rooms.size >= CONFIG.maxRooms) return null;
 
     const mode: GameMode =
-      rawConfig.mode === 'ffa' || rawConfig.mode === 'practice' ? rawConfig.mode : 'tdm';
+      rawConfig.mode === 'ffa' || rawConfig.mode === 'domination' ? rawConfig.mode : 'tdm';
     const mapId: MapId = isValidMapId(rawConfig.mapId) ? rawConfig.mapId : 'military_base';
     const maxPlayers = Math.max(
       2,
@@ -118,7 +118,11 @@ export class RoomManager {
       Math.min(
         100,
         Number(rawConfig.scoreLimit) ||
-          (mode === 'ffa' ? CONFIG.defaultScoreLimitFfa : CONFIG.defaultScoreLimitTdm)
+          (mode === 'ffa'
+            ? CONFIG.defaultScoreLimitFfa
+            : mode === 'domination'
+              ? 100
+              : CONFIG.defaultScoreLimitTdm)
       )
     );
     const timeLimitSeconds = Math.max(

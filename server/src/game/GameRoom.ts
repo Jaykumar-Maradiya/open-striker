@@ -14,6 +14,7 @@ import {
   raycastMap,
   raycastPlayerHitbox,
   resolveMapCollisions,
+  getMapSupportY,
   type AnimationState,
   type CharacterCosmeticSlot,
   type CharacterUpgradeState,
@@ -66,8 +67,12 @@ interface InternalPlayer extends PlayerNetworkState {
   socketId: string | null;
   userId: string | null;
   lastShotAt: number;
+  lastMeleeAt: number;
+  lastGrenadeAt: number;
   reloadEndsAt: number;
   lastInputAt: number;
+  moveBudget: number;
+  positionHistory: Array<{ time: number; pos: Vec3; crouching: boolean; prone: boolean }>;
   disconnectedAt: number | null;
   headshots: number;
   assists: number;
@@ -146,6 +151,8 @@ export class GameRoom {
   private tickHandle: NodeJS.Timeout | null = null;
   private callbacks: RoomCallbacks;
   private restartTimeout: NodeJS.Timeout | null = null;
+  private domZones: Array<{ label: string; pos: Vec3; owner: Team | 'neutral' }> = [];
+  private domTickAccum = 0;
 
   constructor(
     id: string,
@@ -334,8 +341,12 @@ export class GameRoom {
       connected: true,
       respawnAt: 0,
       lastShotAt: 0,
+      lastMeleeAt: 0,
+      lastGrenadeAt: 0,
       reloadEndsAt: 0,
       lastInputAt: Date.now(),
+      moveBudget: 3.0,
+      positionHistory: [],
       disconnectedAt: null,
       headshots: 0,
       assists: 0,
@@ -370,9 +381,16 @@ export class GameRoom {
     return { player: this.toNetworkState(player) };
   }
 
-  reconnectPlayer(newSocketId: string, sessionId: string): PlayerNetworkState | null {
+  reconnectPlayer(
+    newSocketId: string,
+    sessionId: string,
+    verifiedUserId?: string | null
+  ): PlayerNetworkState | null {
     for (const [oldId, p] of this.players.entries()) {
       if (!p.isBot && p.sessionId === sessionId) {
+        if (p.userId && verifiedUserId !== p.userId) {
+          return null;
+        }
         this.players.delete(oldId);
         p.id = newSocketId;
         p.socketId = newSocketId;
@@ -454,15 +472,28 @@ export class GameRoom {
     this.broadcastStateImmediate();
   }
 
-  setPlayerTeam(playerId: string, team: Team): void {
+  setPlayerTeam(playerId: string, team: Team): string | null {
     const p = this.players.get(playerId);
-    if (!p || p.isBot || this.phase !== 'waiting') return;
+    if (!p || p.isBot || this.phase !== 'waiting') return null;
     if (this.config.mode === 'ffa') {
       p.team = 'none';
     } else if (team === 'alpha' || team === 'bravo') {
+      if (p.team === team) return null;
+      let targetCount = 0;
+      let otherCount = 0;
+      for (const other of this.players.values()) {
+        if (other.isBot || other.id === playerId) continue;
+        if (other.team === team) targetCount += 1;
+        else if (other.team !== 'none') otherCount += 1;
+      }
+      const maxPerTeam = Math.ceil(this.config.maxPlayers / 2);
+      if (targetCount >= maxPerTeam || targetCount > otherCount + 1) {
+        return 'Target team is full or would unbalance the lobby.';
+      }
       p.team = team;
     }
     this.broadcastStateImmediate();
+    return null;
   }
 
   updateConfig(requesterId: string, partial: Partial<RoomConfig>): string | null {
@@ -480,7 +511,7 @@ export class GameRoom {
       this.config.mapId = partial.mapId;
       this.map = MAPS[partial.mapId];
     }
-    if (partial.mode === 'tdm' || partial.mode === 'ffa') {
+    if (partial.mode === 'tdm' || partial.mode === 'ffa' || partial.mode === 'domination') {
       this.config.mode = partial.mode;
       // Rebalance teams for new mode
       let idx = 0;
@@ -562,6 +593,14 @@ export class GameRoom {
     this.bravoScore = 0;
     this.timeRemaining = this.config.timeLimitSeconds;
     this.matchStartTime = Date.now();
+    this.domTickAccum = 0;
+    const spA = this.map.spawns.alpha[0] ?? { x: -20, y: 0, z: 0 };
+    const spB = this.map.spawns.bravo[0] ?? { x: 20, y: 0, z: 0 };
+    this.domZones = [
+      { label: 'A', pos: { x: spA.x * 0.45, y: 0, z: spA.z * 0.45 }, owner: 'neutral' },
+      { label: 'B', pos: { x: 0, y: 0, z: 0 }, owner: 'neutral' },
+      { label: 'C', pos: { x: spB.x * 0.45, y: 0, z: spB.z * 0.45 }, owner: 'neutral' }
+    ];
 
     for (const p of this.players.values()) {
       p.kills = 0;
@@ -639,8 +678,12 @@ export class GameRoom {
         connected: true,
         respawnAt: 0,
         lastShotAt: 0,
+        lastMeleeAt: 0,
+        lastGrenadeAt: 0,
         reloadEndsAt: 0,
         lastInputAt: Date.now(),
+        moveBudget: 3.0,
+        positionHistory: [],
         disconnectedAt: null,
         headshots: 0,
         assists: 0,
@@ -713,14 +756,15 @@ export class GameRoom {
     if (!player || !player.alive || !player.connected || this.phase !== 'active') return;
 
     const now = Date.now();
-    const dt = Math.max(0.016, Math.min(0.5, (now - player.lastInputAt) / 1000));
+    const dt = Math.max(0.005, Math.min(0.25, (now - player.lastInputAt) / 1000));
     player.lastInputAt = now;
+    player.moveBudget = Math.min(3.0, player.moveBudget + 13.5 * dt);
 
     const maxSpeed = 14.5;
     const dx = payload.position.x - player.position.x;
     const dz = payload.position.z - player.position.z;
     const horizDist = Math.hypot(dx, dz);
-    const maxStep = maxSpeed * dt + 1.2;
+    const maxStep = Math.min(maxSpeed * dt + 0.18, Math.max(0.05, player.moveBudget));
 
     let nextX = payload.position.x;
     let nextZ = payload.position.z;
@@ -728,10 +772,26 @@ export class GameRoom {
       const scale = maxStep / horizDist;
       nextX = player.position.x + dx * scale;
       nextZ = player.position.z + dz * scale;
+      player.moveBudget = Math.max(0, player.moveBudget - maxStep);
+    } else {
+      player.moveBudget = Math.max(0, player.moveBudget - horizDist);
     }
 
-    const nextY = Math.max(0, Math.min(6, payload.position.y));
+    const maxClimbPerTick = 12 * dt + 0.25;
+    const clampedY = Math.max(0, Math.min(3.5, payload.position.y));
+    const nextY =
+      clampedY - player.position.y > maxClimbPerTick
+        ? player.position.y + maxClimbPerTick
+        : clampedY;
     const resolved = resolveMapCollisions({ x: nextX, y: nextY, z: nextZ }, this.map, 0.42);
+    const supportY = getMapSupportY(resolved, this.map, 0.42, 0.45);
+    // Enforce vertical gravity/ceiling parity: prevent hovering above walkable support + max jump apex (2.25m)
+    const maxAllowedY = Math.min(6.0, supportY + 2.25);
+    if (resolved.y > maxAllowedY) {
+      resolved.y = Math.max(supportY, player.position.y - 12 * dt);
+    } else if (resolved.y < supportY) {
+      resolved.y = supportY;
+    }
     player.position = resolved;
 
     if (Number.isFinite(payload.yaw)) player.yaw = payload.yaw;
@@ -841,11 +901,131 @@ export class GameRoom {
     const baseDir = normalizeVec3(payload.direction);
     const spread = payload.aiming ? effective.spreadAds : effective.spreadHip;
 
-    this.processAuthoritativeShot(shooter, origin, baseDir, weapon.id, spread);
+    const rewindTime =
+      typeof payload.clientTime === 'number' && Number.isFinite(payload.clientTime)
+        ? Math.max(now - 350, Math.min(now, payload.clientTime))
+        : now;
+    this.processAuthoritativeShot(shooter, origin, baseDir, weapon.id, spread, rewindTime);
 
     if (wState.mag === 0 && wState.reserve > 0) {
       this.startReload(playerId);
     }
+  }
+
+  handleMelee(playerId: string, payload: { origin: Vec3; direction: Vec3 }): void {
+    if (this.phase !== 'active') return;
+    const attacker = this.players.get(playerId);
+    if (!attacker || !attacker.alive || !attacker.connected) return;
+
+    const now = Date.now();
+    if (now - attacker.lastMeleeAt < 650) return;
+    attacker.lastMeleeAt = now;
+
+    const origin: Vec3 = {
+      x: attacker.position.x,
+      y: attacker.position.y + (attacker.crouching ? 1.1 : 1.55),
+      z: attacker.position.z
+    };
+    const dir = normalizeVec3(payload.direction);
+    let hitId: string | null = null;
+    let totalDamage = 0;
+
+    for (const candidate of this.players.values()) {
+      if (candidate.id === attacker.id || !candidate.alive || !candidate.connected) continue;
+      const sameTeam = this.config.mode !== 'ffa' && candidate.team === attacker.team;
+      if (sameTeam && !this.config.friendlyFire) continue;
+      const dx = candidate.position.x - origin.x;
+      const dy = candidate.position.y + 1.0 - origin.y;
+      const dz = candidate.position.z - origin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist <= 2.6 && dist > 0.01) {
+        const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / dist;
+        if (dot > 0.45) {
+          hitId = candidate.id;
+          totalDamage += 75;
+          this.applyAuthoritativeDamage(attacker, candidate, 75, false, 'pistol');
+        }
+      }
+    }
+
+    this.callbacks.onShot(this.id, {
+      shooterId: attacker.id,
+      weaponId: 'pistol',
+      origin,
+      hitPoint: {
+        x: origin.x + dir.x * 1.8,
+        y: origin.y + dir.y * 1.8,
+        z: origin.z + dir.z * 1.8
+      },
+      hitPlayerId: hitId,
+      headshot: false,
+      damage: totalDamage
+    });
+  }
+
+  handleGrenade(playerId: string, payload: { origin: Vec3; direction: Vec3 }): void {
+    if (this.phase !== 'active') return;
+    const attacker = this.players.get(playerId);
+    if (!attacker || !attacker.alive || !attacker.connected) return;
+
+    const now = Date.now();
+    if (now - attacker.lastGrenadeAt < 3800) return;
+    attacker.lastGrenadeAt = now;
+
+    const origin: Vec3 = {
+      x: attacker.position.x,
+      y: attacker.position.y + (attacker.crouching ? 1.1 : 1.55),
+      z: attacker.position.z
+    };
+    const dir = normalizeVec3(payload.direction);
+    const wall = raycastMap(origin, dir, this.map, 20);
+    const dist = wall ? Math.max(2, wall.distance - 0.35) : 16;
+    const blastOrigin: Vec3 = {
+      x: origin.x + dir.x * dist,
+      y: Math.max(0.35, origin.y + dir.y * dist - 0.3),
+      z: origin.z + dir.z * dist
+    };
+
+    let primaryHitId: string | null = null;
+    let totalDamage = 0;
+
+    for (const candidate of this.players.values()) {
+      if (!candidate.alive || !candidate.connected) continue;
+      if (candidate.id !== attacker.id) {
+        const sameTeam = this.config.mode !== 'ffa' && candidate.team === attacker.team;
+        if (sameTeam && !this.config.friendlyFire) continue;
+      }
+      const center: Vec3 = {
+        x: candidate.position.x,
+        y: candidate.position.y + 0.9,
+        z: candidate.position.z
+      };
+      const d = distanceVec3(blastOrigin, center);
+      if (d <= 4.8 && d > 0.01) {
+        const dirToVictim = normalizeVec3({
+          x: center.x - blastOrigin.x,
+          y: center.y - blastOrigin.y,
+          z: center.z - blastOrigin.z
+        });
+        const los = raycastMap(blastOrigin, dirToVictim, this.map, d);
+        if (!los || los.distance >= d - 0.35) {
+          const dmg = Math.max(20, Math.round((1 - d / 4.8) * 110));
+          totalDamage += dmg;
+          if (!primaryHitId) primaryHitId = candidate.id;
+          this.applyAuthoritativeDamage(attacker, candidate, dmg, false, 'grenade_launcher');
+        }
+      }
+    }
+
+    this.callbacks.onShot(this.id, {
+      shooterId: attacker.id,
+      weaponId: 'grenade_launcher',
+      origin,
+      hitPoint: blastOrigin,
+      hitPlayerId: primaryHitId,
+      headshot: false,
+      damage: totalDamage
+    });
   }
 
   private getWeaponMatchStat(player: InternalPlayer, weaponId: WeaponId): WeaponMatchStat {
@@ -857,12 +1037,44 @@ export class GameRoom {
     return st;
   }
 
+  private getRewoundPose(
+    p: InternalPlayer,
+    targetTime: number
+  ): { pos: Vec3; crouching: boolean; prone: boolean } {
+    const hist = p.positionHistory;
+    if (hist.length === 0 || targetTime >= hist[hist.length - 1].time) {
+      return { pos: p.position, crouching: p.crouching, prone: p.animState === 'prone' };
+    }
+    if (targetTime <= hist[0].time) {
+      return { pos: hist[0].pos, crouching: hist[0].crouching, prone: hist[0].prone };
+    }
+    for (let i = hist.length - 1; i > 0; i--) {
+      const b = hist[i];
+      const a = hist[i - 1];
+      if (targetTime >= a.time && targetTime <= b.time) {
+        const span = Math.max(1, b.time - a.time);
+        const t = (targetTime - a.time) / span;
+        return {
+          pos: {
+            x: a.pos.x + (b.pos.x - a.pos.x) * t,
+            y: a.pos.y + (b.pos.y - a.pos.y) * t,
+            z: a.pos.z + (b.pos.z - a.pos.z) * t
+          },
+          crouching: t < 0.5 ? a.crouching : b.crouching,
+          prone: t < 0.5 ? a.prone : b.prone
+        };
+      }
+    }
+    return { pos: p.position, crouching: p.crouching, prone: p.animState === 'prone' };
+  }
+
   private processAuthoritativeShot(
     shooter: InternalPlayer,
     origin: Vec3,
     baseDir: Vec3,
     weaponId: WeaponId,
-    spread: number
+    spread: number,
+    rewindTime = Date.now()
   ): void {
     const weapon = WEAPONS[weaponId];
     const upg = shooter.weaponUpgrades[weaponId];
@@ -911,13 +1123,14 @@ export class GameRoom {
         const sameTeam = this.config.mode !== 'ffa' && candidate.team === shooter.team;
         if (sameTeam && !this.config.friendlyFire) continue;
 
+        const pose = this.getRewoundPose(candidate, rewindTime);
         const hit = raycastPlayerHitbox(
           origin,
           dir,
-          candidate.position,
-          candidate.crouching,
+          pose.pos,
+          pose.crouching,
           closestDist,
-          candidate.animState === 'prone'
+          pose.prone
         );
         if (hit && hit.distance < closestDist) {
           closestDist = hit.distance;
@@ -1246,6 +1459,14 @@ export class GameRoom {
     this.bravoScore = 0;
     this.timeRemaining = this.config.timeLimitSeconds;
     this.matchStartTime = Date.now();
+    this.domTickAccum = 0;
+    const spA = this.map.spawns.alpha[0] ?? { x: -20, y: 0, z: 0 };
+    const spB = this.map.spawns.bravo[0] ?? { x: 20, y: 0, z: 0 };
+    this.domZones = [
+      { label: 'A', pos: { x: spA.x * 0.45, y: 0, z: spA.z * 0.45 }, owner: 'neutral' },
+      { label: 'B', pos: { x: 0, y: 0, z: 0 }, owner: 'neutral' },
+      { label: 'C', pos: { x: spB.x * 0.45, y: 0, z: spB.z * 0.45 }, owner: 'neutral' }
+    ];
 
     for (const p of this.players.values()) {
       p.kills = 0;
@@ -1285,13 +1506,28 @@ export class GameRoom {
 
   private tick(dt: number): void {
     const now = Date.now();
-
-    // Evict disconnected players after reconnect grace window
-    for (const [id, p] of this.players.entries()) {
-      if (!p.isBot && !p.connected && p.disconnectedAt && now - p.disconnectedAt > CONFIG.reconnectGraceMs) {
-        this.removePlayer(id, false);
+    let hasHumans = false;
+    let hasDisconnected = false;
+    for (const p of this.players.values()) {
+      if (!p.isBot) {
+        hasHumans = true;
+        if (!p.connected && p.disconnectedAt) {
+          hasDisconnected = true;
+        }
       }
     }
+
+    // Evict disconnected players after reconnect grace window
+    if (hasDisconnected) {
+      for (const [id, p] of this.players.entries()) {
+        if (!p.isBot && !p.connected && p.disconnectedAt && now - p.disconnectedAt > CONFIG.reconnectGraceMs) {
+          this.removePlayer(id, false);
+        }
+      }
+    }
+
+    // Skip idle 20 Hz state broadcasts when waiting in lobby with no active match
+    if (this.phase !== 'active' || !hasHumans) return;
 
     if (this.phase === 'active') {
       this.timeRemaining -= dt;
@@ -1324,6 +1560,54 @@ export class GameRoom {
 
         if (p.isBot && p.alive) {
           this.updateBot(p, dt, now);
+        }
+
+        if (p.alive) {
+          p.positionHistory.push({
+            time: now,
+            pos: { ...p.position },
+            crouching: p.crouching,
+            prone: p.animState === 'prone'
+          });
+          while (p.positionHistory.length > 12 || (p.positionHistory.length > 1 && now - p.positionHistory[0].time > 500)) {
+            p.positionHistory.shift();
+          }
+        } else if (p.positionHistory.length > 0) {
+          p.positionHistory.length = 0;
+        }
+      }
+
+      // Domination objective capture & zone scoring
+      if (this.config.mode === 'domination') {
+        this.domTickAccum += dt;
+        if (this.domTickAccum >= 1.25) {
+          this.domTickAccum = 0;
+          for (const z of this.domZones) {
+            let alphaIn = 0;
+            let bravoIn = 0;
+            for (const p of this.players.values()) {
+              if (!p.alive || !p.connected) continue;
+              if (distanceVec3(p.position, z.pos) <= 4.5) {
+                if (p.team === 'alpha') alphaIn++;
+                else if (p.team === 'bravo') bravoIn++;
+              }
+            }
+            if (alphaIn > 0 && bravoIn === 0 && z.owner !== 'alpha') {
+              z.owner = 'alpha';
+              this.callbacks.onNotice(this.id, `Alpha Team captured Zone ${z.label}!`);
+            } else if (bravoIn > 0 && alphaIn === 0 && z.owner !== 'bravo') {
+              z.owner = 'bravo';
+              this.callbacks.onNotice(this.id, `Bravo Team captured Zone ${z.label}!`);
+            }
+            if (z.owner === 'alpha') this.alphaScore += 1;
+            else if (z.owner === 'bravo') this.bravoScore += 1;
+          }
+          if (
+            this.alphaScore >= this.config.scoreLimit ||
+            this.bravoScore >= this.config.scoreLimit
+          ) {
+            this.endMatch(false);
+          }
         }
       }
 
@@ -1468,6 +1752,7 @@ export class GameRoom {
   }
 
   private toNetworkState(p: InternalPlayer): PlayerNetworkState {
+    const q = (v: number) => Math.round(v * 1000) / 1000;
     return {
       id: p.id,
       sessionId: p.sessionId,
@@ -1476,9 +1761,9 @@ export class GameRoom {
       characterId: p.characterId,
       characterCosmetics: p.characterCosmetics,
       characterAppearanceTier: p.characterAppearanceTier,
-      position: { ...p.position },
-      yaw: p.yaw,
-      pitch: p.pitch,
+      position: { x: q(p.position.x), y: q(p.position.y), z: q(p.position.z) },
+      yaw: q(p.yaw),
+      pitch: q(p.pitch),
       health: p.health,
       maxHealth: p.maxHealth,
       alive: p.alive,

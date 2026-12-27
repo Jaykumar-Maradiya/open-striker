@@ -6,7 +6,7 @@ export interface Vec3 {
   z: number;
 }
 
-export type GameMode = 'tdm' | 'ffa' | 'practice';
+export type GameMode = 'tdm' | 'ffa' | 'domination' | 'practice';
 
 export type MapId =
   | 'military_base'

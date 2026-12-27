@@ -204,6 +204,7 @@ export interface QuickMatchPayload {
 export interface ReconnectPayload {
   roomId: string;
   sessionId: string;
+  authToken?: string;
 }
 
 export interface RoomJoinedPayload {
@@ -227,6 +228,13 @@ export interface ServerToClientEvents {
   'game:kill': (entry: KillFeedEntry) => void;
   'game:matchEnd': (summary: MatchSummary) => void;
   'game:scoreboard': (entries: ScoreboardEntry[]) => void;
+  'game:tacticalPing': (payload: {
+    senderId: string;
+    senderName: string;
+    team: Team;
+    position: Vec3;
+    label: string;
+  }) => void;
   'game:pong': (clientTime: number) => void;
 }
 
@@ -246,8 +254,11 @@ export interface ClientToServerEvents {
   'lobby:endMatch': () => void;
   'player:input': (payload: PlayerInputPayload) => void;
   'player:shoot': (payload: ShootPayload) => void;
+  'player:melee': (payload: { origin: Vec3; direction: Vec3 }) => void;
+  'player:grenade': (payload: { origin: Vec3; direction: Vec3 }) => void;
   'player:reload': () => void;
   'player:switchWeapon': (weaponId: WeaponId) => void;
   'player:selectCharacter': (characterId: string) => void;
+  'player:tacticalPing': (payload: { position: Vec3; label: string }) => void;
   'game:ping': (clientTime: number) => void;
 }

@@ -42,6 +42,7 @@ export class MapBuilder {
   private dustPoints: THREE.Points | null = null;
   private dustVelocities: Float32Array | null = null;
   private dustArenaHalf = 48;
+  private rainLines: THREE.LineSegments | null = null;
   private windShaders: Array<{ uniforms: { uWindTime: { value: number } } }> = [];
 
   constructor(scene: THREE.Scene) {
@@ -55,7 +56,8 @@ export class MapBuilder {
       (this.advanced.textureQuality !== adv.textureQuality ||
         this.advanced.vegetationDensity !== adv.vegetationDensity ||
         this.advanced.shadowQuality !== adv.shadowQuality ||
-        this.advanced.reflections !== adv.reflections);
+        this.advanced.reflections !== adv.reflections ||
+        (this.advanced.weather || 'auto') !== (adv.weather || 'auto'));
     this.advanced = { ...adv };
     this.maxAnisotropy = maxAnisotropy;
     if (needsRebuild && this.lastMap) {
@@ -136,8 +138,40 @@ export class MapBuilder {
     // 4. Realistic Trees, Grass Clumps, Bushes & Scattered Rocks/Debris
     this.buildVegetationAndDebris(map, texRes, aniso, shadowsEnabled, rand);
 
-    // 5. Atmospheric Floating Dust Particles
+    // 5. Atmospheric Floating Dust Particles & Optional Weather Rain
     this.buildDustParticles(map);
+    this.buildWeatherEffects(map);
+  }
+
+  private buildWeatherEffects(map: MapConfig): void {
+    const w = this.advanced.weather || 'auto';
+    const resolved = w === 'auto' ? (map.id === 'urban_combat' ? 'cloudy' : map.id === 'forest_outpost' ? 'fog' : 'sunny') : w;
+    if (resolved !== 'rain') return;
+
+    const count = this.advanced.effectsQuality === 'low' ? 180 : this.advanced.effectsQuality === 'medium' ? 340 : 520;
+    const half = map.arenaHalfSize;
+    const positions = new Float32Array(count * 6);
+    for (let i = 0; i < count; i++) {
+      const rx = (Math.random() * 2 - 1) * half;
+      const ry = Math.random() * 22;
+      const rz = (Math.random() * 2 - 1) * half;
+      const i6 = i * 6;
+      positions[i6] = rx;
+      positions[i6 + 1] = ry;
+      positions[i6 + 2] = rz;
+      positions[i6 + 3] = rx - 0.12;
+      positions[i6 + 4] = ry - 0.95;
+      positions[i6 + 5] = rz - 0.08;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: '#b8d0e0',
+      transparent: true,
+      opacity: 0.36
+    });
+    this.rainLines = new THREE.LineSegments(geo, mat);
+    this.mapGroup.add(this.rainLines);
   }
 
   private buildTerrainAndHorizon(
@@ -432,6 +466,32 @@ export class MapBuilder {
         }
       }
       return;
+    }
+
+    // Enterable building interiors: warm ceiling light bar & interior floor pad under -roof slabs
+    if (id.endsWith('-roof') && !id.startsWith('hangar-')) {
+      const lightMat = new THREE.MeshStandardMaterial({
+        color: '#ffe6b0',
+        emissive: '#ffcf78',
+        emissiveIntensity: 1.35,
+        roughness: 0.3
+      });
+      const fixture = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.min(2.4, box.w * 0.35), 0.12, 0.32),
+        lightMat
+      );
+      fixture.position.set(box.x, box.y - box.h / 2 - 0.06, box.z);
+      this.mapGroup.add(fixture);
+
+      const floorMat = this.getBoxMaterial('concrete', '#4c504b', texRes, aniso);
+      const floorPad = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.max(2, box.w - 1.2), Math.max(2, box.d - 1.2)),
+        floorMat
+      );
+      floorPad.rotation.x = -Math.PI / 2;
+      floorPad.position.set(box.x, 0.018, box.z);
+      floorPad.receiveShadow = shadowsEnabled;
+      this.mapGroup.add(floorPad);
     }
 
     // Buildings & Towers (barracks, bldg, adobe, outpost, bunker, tower, kiosk)
@@ -773,6 +833,32 @@ export class MapBuilder {
       }
       posAttr.needsUpdate = true;
     }
+
+    if (this.rainLines) {
+      const posAttr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const fallY = 26 * safeDt;
+      const windX = -3.2 * safeDt;
+      const half = this.dustArenaHalf;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i] += windX;
+        arr[i + 1] -= fallY;
+        arr[i + 3] += windX;
+        arr[i + 4] -= fallY;
+        if (arr[i + 1] < 0) {
+          const rx = (Math.random() * 2 - 1) * half;
+          const rz = (Math.random() * 2 - 1) * half;
+          const ry = 18 + Math.random() * 6;
+          arr[i] = rx;
+          arr[i + 1] = ry;
+          arr[i + 2] = rz;
+          arr[i + 3] = rx - 0.12;
+          arr[i + 4] = ry - 0.95;
+          arr[i + 5] = rz - 0.08;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
   }
 
   private getGlassMaterial(): THREE.MeshStandardMaterial {
@@ -845,6 +931,8 @@ export class MapBuilder {
     this.windShaders = [];
     this.dustPoints = null;
     this.dustVelocities = null;
+    this.rainLines = null;
+    const cachedMats = new Set<THREE.Material>(this.materialCache.values());
     while (this.mapGroup.children.length > 0) {
       const child = this.mapGroup.children[0];
       this.mapGroup.remove(child);
@@ -853,10 +941,12 @@ export class MapBuilder {
           (obj as THREE.Mesh).geometry.dispose();
         }
         const mat = (obj as THREE.Mesh).material;
-        if (mat && !Array.from(this.materialCache.values()).includes(mat as THREE.MeshStandardMaterial)) {
+        if (mat) {
           if (Array.isArray(mat)) {
-            mat.forEach((m) => m.dispose());
-          } else {
+            mat.forEach((m) => {
+              if (!cachedMats.has(m)) m.dispose();
+            });
+          } else if (!cachedMats.has(mat)) {
             mat.dispose();
           }
         }

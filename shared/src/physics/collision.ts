@@ -241,5 +241,50 @@ export function resolveMapCollisions(
     }
   }
 
+  // Tree trunk cylinder collisions (matches client Rapier3D tree colliders)
+  for (const tree of map.trees) {
+    const trunkTop = 4.4 * tree.scale;
+    if (y >= trunkTop - 0.1) continue;
+    const minDist = radius + 0.45 * tree.scale;
+    const dx = x - tree.x;
+    const dz = z - tree.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < minDist * minDist) {
+      if (distSq > 1e-6) {
+        const dist = Math.sqrt(distSq);
+        const push = minDist - dist;
+        x += (dx / dist) * push;
+        z += (dz / dist) * push;
+      } else {
+        x += minDist;
+      }
+    }
+  }
+
   return { x, y, z };
+}
+
+/**
+ * Returns the highest walkable surface Y (ground = 0 or top of a map box) under (x, z)
+ * at or below `currentY + stepTolerance`.
+ */
+export function getMapSupportY(
+  pos: Vec3,
+  map: MapConfig,
+  radius = 0.42,
+  stepTolerance = 0.45
+): number {
+  let supportY = 0;
+  for (const box of map.boxes) {
+    const boxTop = box.y + box.h / 2;
+    if (boxTop > pos.y + stepTolerance || boxTop <= supportY) continue;
+    const minX = box.x - box.w / 2 - radius * 0.6;
+    const maxX = box.x + box.w / 2 + radius * 0.6;
+    const minZ = box.z - box.d / 2 - radius * 0.6;
+    const maxZ = box.z + box.d / 2 + radius * 0.6;
+    if (pos.x >= minX && pos.x <= maxX && pos.z >= minZ && pos.z <= maxZ) {
+      supportY = boxTop;
+    }
+  }
+  return supportY;
 }

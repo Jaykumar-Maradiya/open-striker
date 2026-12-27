@@ -22,6 +22,8 @@ export class CameraController {
   private shakeTime = 0;
   private wasAirborne = false;
   private landDip = 0;
+  private scopeSwayTime = 0;
+  private orbitAngle = 0;
 
   // Reusable scratch math objects (zero per-frame GC allocations)
   private readonly tmpEyePos = new THREE.Vector3();
@@ -88,7 +90,8 @@ export class CameraController {
     dt: number,
     player: PlayerController,
     physics: PhysicsWorld,
-    adsFov: number
+    adsFov: number,
+    isScoped = false
   ): void {
     const safeDt = Math.min(0.05, Math.max(0.001, dt));
     const expLerp = (rate: number) => 1 - Math.exp(-rate * safeDt);
@@ -115,11 +118,12 @@ export class CameraController {
     }
     this.landDip = THREE.MathUtils.lerp(this.landDip, 0, expLerp(11));
 
-    // Separate FPS / TPS base FOV + subtle sprint boost + smooth ADS zoom
+    // Separate FPS / TPS base FOV + subtle sprint boost + smooth ADS/scope zoom
     const baseFov = THREE.MathUtils.lerp(this.fpsFov, this.tpsFov, this.viewBlend);
     const sprintBoost = player.sprinting && !player.aiming ? 4.5 : 0;
+    const scopeActive = isScoped && player.aiming && this.mode === 'fps';
     const targetFov = player.aiming
-      ? Math.min(baseFov, adsFov)
+      ? Math.min(baseFov, scopeActive ? Math.min(adsFov, 24) : adsFov)
       : Math.min(115, baseFov + sprintBoost);
     this.currentFov = THREE.MathUtils.lerp(this.currentFov, targetFov, expLerp(14));
     if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {
@@ -216,12 +220,63 @@ export class CameraController {
       this.camera.position.copy(this.tmpTargetPos);
     }
 
+    let scopePitch = 0;
+    let scopeYaw = 0;
+    if (scopeActive) {
+      this.scopeSwayTime += safeDt;
+      const stanceScale = player.prone ? 0.28 : player.crouching ? 0.55 : 1.0;
+      const moveScale = player.moveSpeed > 0.35 ? 1.45 : 1.0;
+      const swayAmp = 0.0042 * stanceScale * moveScale;
+      scopePitch = Math.sin(this.scopeSwayTime * 1.45) * swayAmp;
+      scopeYaw = Math.cos(this.scopeSwayTime * 1.05) * swayAmp * 0.78;
+    }
+
     this.camera.rotation.set(
-      player.pitch + shakePitch,
-      player.yaw + shakeYaw,
+      player.pitch + shakePitch + scopePitch,
+      player.yaw + shakeYaw + scopeYaw,
       shakeRoll,
       'YXZ'
     );
+  }
+
+  /**
+   * Zero-allocation death-cam and spectator orbit with Rapier3D wall-collision pullback.
+   */
+  updateDeathOrSpectatorCamera(
+    dt: number,
+    targetPos: Vec3,
+    physics: PhysicsWorld,
+    distance = 3.8,
+    height = 2.05
+  ): void {
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const expLerp = (rate: number) => 1 - Math.exp(-rate * safeDt);
+    this.orbitAngle += safeDt * 0.55;
+
+    // Reset FOV smoothly toward base FPS FOV during death/spectate
+    this.currentFov = THREE.MathUtils.lerp(this.currentFov, this.fpsFov, expLerp(8));
+    if (Math.abs(this.camera.fov - this.currentFov) > 0.04) {
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.tmpEyePos.set(targetPos.x, targetPos.y + 1.15, targetPos.z);
+    this.tmpBackDir.set(Math.sin(this.orbitAngle), 0.24, Math.cos(this.orbitAngle)).normalize();
+
+    const wallHit = physics.raycastStatic(
+      { x: this.tmpEyePos.x, y: this.tmpEyePos.y, z: this.tmpEyePos.z },
+      { x: this.tmpBackDir.x, y: this.tmpBackDir.y, z: this.tmpBackDir.z },
+      distance + 0.3
+    );
+    const safeDist = wallHit !== null ? Math.max(0.85, wallHit - 0.3) : distance;
+
+    this.tmpTargetPos.set(
+      this.tmpEyePos.x + this.tmpBackDir.x * safeDist,
+      Math.max(0.55, targetPos.y + height),
+      this.tmpEyePos.z + this.tmpBackDir.z * safeDist
+    );
+    this.camera.position.lerp(this.tmpTargetPos, expLerp(6));
+    this.camera.lookAt(targetPos.x, targetPos.y + 1.05, targetPos.z);
   }
 
   getAimRay(): { origin: Vec3; direction: Vec3 } {

@@ -369,30 +369,54 @@ export class DatabaseService {
     const pool = this.pool!;
     const userId = String(row.id);
 
-    const [statsRes, progRes, walletRes, ownedRes, upgRes, masteryRes, chRes, achRes, txRes, histRes] =
-      await Promise.all([
-        pool.query('SELECT * FROM player_statistics WHERE user_id = $1', [userId]),
-        pool.query('SELECT * FROM player_progression WHERE user_id = $1', [userId]),
-        pool.query('SELECT * FROM player_wallets WHERE user_id = $1', [userId]),
-        pool.query('SELECT weapon_id FROM purchased_weapons WHERE user_id = $1', [userId]),
-        pool.query('SELECT * FROM weapon_upgrades WHERE user_id = $1', [userId]),
-        pool.query('SELECT * FROM weapon_mastery WHERE user_id = $1', [userId]),
-        pool.query('SELECT challenge_id FROM weapon_challenges WHERE user_id = $1', [userId]),
-        pool.query('SELECT achievement_id FROM player_achievements WHERE user_id = $1', [userId]),
-        pool.query(
-          'SELECT * FROM coin_transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 25',
-          [userId]
-        ),
-        pool.query(
-          `SELECT mr.match_id, m.mode, m.map_id, mr.kills, mr.deaths, mr.headshots, mr.assists,
+    const [
+      statsRes,
+      progRes,
+      walletRes,
+      ownedRes,
+      upgRes,
+      masteryRes,
+      chRes,
+      achRes,
+      txRes,
+      histRes,
+      charOwnedRes,
+      charUpgRes,
+      charUnlockedCosRes,
+      charEqCosRes,
+      charMasteryRes,
+      charChRes,
+      unlockedAttRes
+    ] = await Promise.all([
+      pool.query('SELECT * FROM player_statistics WHERE user_id = $1', [userId]),
+      pool.query('SELECT * FROM player_progression WHERE user_id = $1', [userId]),
+      pool.query('SELECT * FROM player_wallets WHERE user_id = $1', [userId]),
+      pool.query('SELECT weapon_id FROM purchased_weapons WHERE user_id = $1', [userId]),
+      pool.query('SELECT * FROM weapon_upgrades WHERE user_id = $1', [userId]),
+      pool.query('SELECT * FROM weapon_mastery WHERE user_id = $1', [userId]),
+      pool.query('SELECT challenge_id FROM weapon_challenges WHERE user_id = $1', [userId]),
+      pool.query('SELECT achievement_id FROM player_achievements WHERE user_id = $1', [userId]),
+      pool.query(
+        'SELECT * FROM coin_transactions WHERE user_id = $1 ORDER BY created_at DESC LIMIT 25',
+        [userId]
+      ),
+      pool.query(
+        `SELECT mr.match_id, m.mode, m.map_id, mr.kills, mr.deaths, mr.headshots, mr.assists,
                   mr.is_mvp, mr.coins_earned, mr.xp_earned, mr.breakdown_json, mr.created_at
            FROM match_rewards mr
            JOIN match_results m ON m.match_id = mr.match_id
            WHERE mr.user_id = $1
            ORDER BY mr.created_at DESC LIMIT 20`,
-          [userId]
-        )
-      ]);
+        [userId]
+      ),
+      pool.query('SELECT character_id FROM player_characters WHERE user_id = $1', [userId]),
+      pool.query('SELECT * FROM character_upgrades WHERE user_id = $1', [userId]),
+      pool.query('SELECT cosmetic_id FROM player_unlocked_cosmetics WHERE user_id = $1', [userId]),
+      pool.query('SELECT character_id, slot, cosmetic_id FROM player_character_cosmetics WHERE user_id = $1', [userId]),
+      pool.query('SELECT * FROM character_mastery WHERE user_id = $1', [userId]),
+      pool.query('SELECT challenge_id FROM character_challenges WHERE user_id = $1', [userId]),
+      pool.query('SELECT attachment_id FROM player_unlocked_attachments WHERE user_id = $1', [userId])
+    ]);
 
     const st = statsRes.rows[0] || {};
     const pr = progRes.rows[0] || {};
@@ -410,6 +434,45 @@ export class DatabaseService {
         level: Number(u.upgrade_level || 1),
         equippedAttachments: atts,
         equippedSkinId: String(u.skin_id || 'default')
+      };
+    }
+
+    for (const a of unlockedAttRes.rows) {
+      if (a.attachment_id) unlockedAttachments.add(String(a.attachment_id));
+    }
+
+    const characterUpgrades: Partial<Record<string, CharacterUpgradeState>> = {};
+    for (const cu of charUpgRes.rows) {
+      const cid = String(cu.character_id);
+      characterUpgrades[cid] = {
+        armor: Number(cu.armor_level || 1),
+        movement: Number(cu.movement_level || 1),
+        stamina: Number(cu.stamina_level || 1),
+        recovery: Number(cu.recovery_level || 1),
+        tacticalHandling: Number(cu.handling_level || 1),
+        specialAppearance: Number(cu.appearance_level || 1)
+      };
+    }
+
+    const characterCosmeticLoadouts: Partial<Record<string, Partial<Record<CharacterCosmeticSlot, string>>>> = {};
+    for (const ce of charEqCosRes.rows) {
+      const cid = String(ce.character_id);
+      const slot = String(ce.slot) as CharacterCosmeticSlot;
+      if (!characterCosmeticLoadouts[cid]) characterCosmeticLoadouts[cid] = {};
+      characterCosmeticLoadouts[cid]![slot] = String(ce.cosmetic_id);
+    }
+
+    const characterMastery: Partial<Record<string, CharacterMasteryEntry>> = {};
+    for (const cm of charMasteryRes.rows) {
+      const cid = String(cm.character_id);
+      characterMastery[cid] = {
+        characterId: cid,
+        xp: Number(cm.character_xp || 0),
+        level: Number(cm.character_level || 1),
+        matchesPlayed: Number(cm.matches_played || 0),
+        kills: Number(cm.kills || 0),
+        headshots: Number(cm.headshots || 0),
+        wins: Number(cm.wins || 0)
       };
     }
 
@@ -435,6 +498,10 @@ export class DatabaseService {
       passwordHash: String(row.password_hash),
       selectedCharacterId: String(row.selected_character_id || 'vanguard'),
       loadout: (row.loadout_json as WeaponLoadout) || { ...DEFAULT_LOADOUT },
+      savedSettings:
+        row.saved_settings_json && typeof row.saved_settings_json === 'object'
+          ? (row.saved_settings_json as SyncedUserSettings)
+          : undefined,
       kills: Number(st.kills ?? row.kills ?? 0),
       deaths: Number(st.deaths ?? row.deaths ?? 0),
       assists: Number(st.assists ?? 0),
@@ -457,6 +524,12 @@ export class DatabaseService {
       unlockedSkins: Array.from(unlockedSkins),
       weaponMastery,
       claimedChallenges: chRes.rows.map((r) => String(r.challenge_id)),
+      ownedCharacters: charOwnedRes.rows.map((r) => String(r.character_id)),
+      characterUpgrades,
+      unlockedCharacterCosmetics: charUnlockedCosRes.rows.map((r) => String(r.cosmetic_id)),
+      characterCosmeticLoadouts,
+      characterMastery,
+      claimedCharacterChallenges: charChRes.rows.map((r) => String(r.challenge_id)),
       achievements: achRes.rows.map((r) => String(r.achievement_id)),
       transactions: txRes.rows.map((t) => ({
         id: String(t.id),
@@ -568,10 +641,15 @@ export class DatabaseService {
       };
     }
 
+    const nextSettings =
+      savedSettings && typeof savedSettings === 'object'
+        ? { ...(existing.savedSettings || {}), ...savedSettings }
+        : existing.savedSettings;
+
     if (this.usingPostgres && this.pool) {
       await this.pool.query(
-        `UPDATE users SET selected_character_id = $2, loadout_json = $3 WHERE id = $1`,
-        [userId, nextChar, JSON.stringify(nextLoadout)]
+        `UPDATE users SET selected_character_id = $2, loadout_json = $3, saved_settings_json = $4 WHERE id = $1`,
+        [userId, nextChar, JSON.stringify(nextLoadout), JSON.stringify(nextSettings || {})]
       );
       await this.pool.query(
         `INSERT INTO equipped_weapons (user_id, primary_weapon, secondary_weapon, tactical_weapon, updated_at)
@@ -905,12 +983,38 @@ export class DatabaseService {
       this.localUsers.set(userId, user);
       this.saveLocalFile();
     } else if (this.pool) {
-      await this.pool.query(
-        `INSERT INTO weapon_upgrades (user_id, weapon_id, upgrade_level, attachments_json, skin_id)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (user_id, weapon_id) DO UPDATE SET skin_id = EXCLUDED.skin_id`,
-        [userId, weaponId, upg.level, JSON.stringify(upg.equippedAttachments), skinId]
-      );
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        if (tx) {
+          const wRes = await client.query(
+            `UPDATE player_wallets SET balance = balance + $2, total_spent = total_spent - $2
+             WHERE user_id = $1 AND balance + $2 >= 0`,
+            [userId, tx.amount]
+          );
+          if (wRes.rowCount === 0) {
+            await client.query('ROLLBACK');
+            return { ok: false, error: 'Insufficient coins.' };
+          }
+          await client.query(
+            `INSERT INTO coin_transactions (id, user_id, amount, balance_after, tx_type, reference_id, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [tx.id, userId, tx.amount, user.coins, tx.type, tx.referenceId, tx.description]
+          );
+        }
+        await client.query(
+          `INSERT INTO weapon_upgrades (user_id, weapon_id, upgrade_level, attachments_json, skin_id)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (user_id, weapon_id) DO UPDATE SET skin_id = EXCLUDED.skin_id`,
+          [userId, weaponId, upg.level, JSON.stringify(upg.equippedAttachments), skinId]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        return { ok: false, error: (err as Error).message };
+      } finally {
+        client.release();
+      }
     }
 
     return { ok: true, profile: toPublicProfile(user), transaction: tx };
@@ -954,6 +1058,40 @@ export class DatabaseService {
     if (!this.usingPostgres) {
       this.localUsers.set(userId, user);
       this.saveLocalFile();
+    } else if (this.pool) {
+      const prog = computeProgressionFromTotalXp(user.xp);
+      const client = await this.pool.connect();
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `INSERT INTO weapon_challenges (user_id, challenge_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [userId, challengeId]
+        );
+        await client.query(
+          `INSERT INTO player_achievements (user_id, achievement_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [userId, ch.badgeLabel]
+        );
+        await client.query(
+          `UPDATE player_wallets SET balance = $2, total_earned = $3, updated_at = NOW() WHERE user_id = $1`,
+          [userId, user.coins, user.totalCoinsEarned]
+        );
+        await client.query(
+          `UPDATE player_progression SET level = $2, total_xp = $3, rank_title = $4, updated_at = NOW() WHERE user_id = $1`,
+          [userId, prog.level, user.xp, prog.rank]
+        );
+        await client.query(`UPDATE users SET xp = $2 WHERE id = $1`, [userId, user.xp]);
+        await client.query(
+          `INSERT INTO coin_transactions (id, user_id, amount, balance_after, tx_type, reference_id, description)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [tx.id, userId, tx.amount, tx.balanceAfter, tx.type, tx.referenceId, tx.description]
+        );
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
     }
     return { ok: true, profile: toPublicProfile(user), transaction: tx };
   }
@@ -1349,6 +1487,43 @@ export class DatabaseService {
       if (!this.usingPostgres) {
         this.localUsers.set(userId, user);
         this.saveLocalFile();
+      } else if (this.pool) {
+        const client = await this.pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(
+            `INSERT INTO character_challenges (user_id, challenge_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+            [userId, challengeId]
+          );
+          await client.query(
+            `INSERT INTO player_achievements (user_id, achievement_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+            [userId, ch.badgeLabel]
+          );
+          await client.query(
+            `UPDATE player_wallets SET balance = $2, total_earned = $3, updated_at = NOW() WHERE user_id = $1`,
+            [userId, user.coins, user.totalCoinsEarned]
+          );
+          await client.query(
+            `INSERT INTO character_mastery (user_id, character_id, character_xp, character_level, matches_played, kills, headshots, wins, updated_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+             ON CONFLICT (user_id, character_id) DO UPDATE SET
+               character_xp = EXCLUDED.character_xp,
+               character_level = EXCLUDED.character_level,
+               updated_at = NOW()`,
+            [userId, targetCharId, cm.xp, cm.level, cm.matchesPlayed, cm.kills, cm.headshots, cm.wins]
+          );
+          await client.query(
+            `INSERT INTO coin_transactions (id, user_id, amount, balance_after, tx_type, reference_id, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+            [tx.id, userId, tx.amount, tx.balanceAfter, tx.type, tx.referenceId, tx.description]
+          );
+          await client.query('COMMIT');
+        } catch (err) {
+          await client.query('ROLLBACK');
+          throw err;
+        } finally {
+          client.release();
+        }
       }
       return { ok: true, profile: toPublicProfile(user), transaction: tx };
     });
@@ -1368,7 +1543,8 @@ export class DatabaseService {
     >;
     reward: MatchRewardBreakdown;
   }): Promise<{ applied: boolean; profile?: UserProfile }> {
-    const user = await this.findById(params.userId);
+    return this.withUserLock(params.userId, async () => {
+      const user = await this.findById(params.userId);
     if (!user) return { applied: false };
 
     const idempotencyKey = `${params.reward.matchId}:${params.userId}`;
@@ -1541,6 +1717,76 @@ export class DatabaseService {
           `UPDATE users SET kills = $2, deaths = $3, score = $4, headshots = $5, wins = $6, matches_played = $7, xp = $8 WHERE id = $1`,
           [params.userId, user.kills, user.deaths, user.score, user.headshots, user.wins, user.matchesPlayed, user.xp]
         );
+        await client.query(
+          `UPDATE player_statistics SET
+             kills = $2, deaths = $3, assists = $4, headshots = $5, wins = $6, losses = $7,
+             mvp_awards = $8, matches_played = $9, score = $10, shots_fired = $11, shots_hit = $12,
+             best_kill_streak = $13
+           WHERE user_id = $1`,
+          [
+            params.userId,
+            user.kills,
+            user.deaths,
+            user.assists,
+            user.headshots,
+            user.wins,
+            user.losses,
+            user.mvpAwards,
+            user.matchesPlayed,
+            user.score,
+            user.shotsFired,
+            user.shotsHit,
+            user.bestKillStreak
+          ]
+        );
+        await client.query(
+          `INSERT INTO character_mastery (user_id, character_id, character_xp, character_level, matches_played, kills, headshots, wins, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+           ON CONFLICT (user_id, character_id) DO UPDATE SET
+             character_xp = EXCLUDED.character_xp,
+             character_level = EXCLUDED.character_level,
+             matches_played = EXCLUDED.matches_played,
+             kills = EXCLUDED.kills,
+             headshots = EXCLUDED.headshots,
+             wins = EXCLUDED.wins,
+             updated_at = NOW()`,
+          [
+            params.userId,
+            playedCharId,
+            cMastery.xp,
+            cMastery.level,
+            cMastery.matchesPlayed,
+            cMastery.kills,
+            cMastery.headshots,
+            cMastery.wins
+          ]
+        );
+        for (const wid of Object.keys(params.weaponStats) as WeaponId[]) {
+          const wm = user.weaponMastery[wid];
+          if (!wm) continue;
+          await client.query(
+            `INSERT INTO weapon_mastery (user_id, weapon_id, kills, headshots, shots_fired, shots_hit, matches_played, wins, weapon_xp, weapon_level)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (user_id, weapon_id) DO UPDATE SET
+               kills = EXCLUDED.kills,
+               headshots = EXCLUDED.headshots,
+               shots_fired = EXCLUDED.shots_fired,
+               shots_hit = EXCLUDED.shots_hit,
+               matches_played = EXCLUDED.matches_played,
+               wins = EXCLUDED.wins,
+               weapon_xp = EXCLUDED.weapon_xp,
+               weapon_level = EXCLUDED.weapon_level`,
+            [params.userId, wid, wm.kills, wm.headshots, wm.shotsFired, wm.shotsHit, wm.matchesPlayed, wm.wins, wm.xp, wm.level]
+          );
+        }
+        const latestTx = user.transactions[0];
+        if (latestTx && latestTx.referenceId === `match:${params.reward.matchId}`) {
+          await client.query(
+            `INSERT INTO coin_transactions (id, user_id, amount, balance_after, tx_type, reference_id, description)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
+            [latestTx.id, params.userId, latestTx.amount, latestTx.balanceAfter, latestTx.type, latestTx.referenceId, latestTx.description]
+          );
+        }
         await client.query('COMMIT');
       } catch (err) {
         await client.query('ROLLBACK');
@@ -1550,7 +1796,8 @@ export class DatabaseService {
       }
     }
 
-    return { applied: true, profile: toPublicProfile(user) };
+      return { applied: true, profile: toPublicProfile(user) };
+    });
   }
 
   async getLeaderboard(limit = 20): Promise<LeaderboardEntry[]> {

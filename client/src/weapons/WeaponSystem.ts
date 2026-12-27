@@ -504,24 +504,70 @@ export class WeaponSystem {
   private ammoState = {} as Record<WeaponId, { mag: number; reserve: number }>;
 
   private lastFireTime = 0;
+  private lastEmptyClickAt = 0;
   private triggerReleased = true;
   reloading = false;
   private reloadStartTime = 0;
   private reloadEndTime = 0;
+  private reloadStage = 0;
+  onReloadStage?: (stage: 'mag_out' | 'mag_in' | 'bolt_rack') => void;
+  onEmptyClick?: () => void;
   private recoilOffsetZ = 0;
   private recoilRotX = 0;
   private recoilRotY = 0;
   private recoilRotZ = 0;
   private slideKick = 0;
+  private meleeKick = 0;
   private equipDropOffset = 0;
   private magBaseY = 0;
   private bobTime = 0;
   heat = 0;
 
   private tracers: TracerEffect[] = [];
+  private tracerPool: THREE.Mesh[] = [];
+  private readonly sharedTracerGeo = (() => {
+    const g = new THREE.CylinderGeometry(0.011, 0.011, 1, 4);
+    g.rotateX(Math.PI / 2);
+    return g;
+  })();
+  private readonly sharedSmokeGeo = new THREE.SphereGeometry(0.08, 6, 5);
+  private readonly sharedExplosionGeo = new THREE.SphereGeometry(0.5, 12, 10);
+  private readonly sharedDecalGeo = new THREE.CircleGeometry(0.055, 10);
+  private readonly sharedDecalMat = new THREE.MeshBasicMaterial({
+    color: '#151718',
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
+  private readonly sharedShellGeo = (() => {
+    const g = new THREE.CylinderGeometry(0.006, 0.006, 0.026, 6);
+    g.rotateZ(Math.PI / 2);
+    return g;
+  })();
+  private readonly sharedShellMat = new THREE.MeshStandardMaterial({
+    color: '#d4a63a',
+    roughness: 0.3,
+    metalness: 0.85
+  });
+  private decalRing: THREE.Mesh[] = [];
+  private decalCursor = 0;
   private sparks: SparkEffect[] = [];
   private smokePuffs: SmokePuffEffect[] = [];
+  private smokePool: THREE.Mesh[] = [];
+  private shells: Array<{ mesh: THREE.Mesh; velocity: THREE.Vector3; expiresAt: number }> = [];
+  private shellPool: THREE.Mesh[] = [];
   private explosions: ExplosionEffect[] = [];
+  private explosionPool: THREE.Mesh[] = [];
+  private projectiles: Array<{
+    mesh: THREE.Object3D;
+    velocity: THREE.Vector3;
+    gravity: number;
+    tumble: boolean;
+    elapsed: number;
+    maxTime: number;
+    onImpact?: (pos: THREE.Vector3) => void;
+  }> = [];
   private scene: THREE.Scene;
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
@@ -706,7 +752,12 @@ export class WeaponSystem {
 
     const state = this.ammoState[cfg.id];
     if (state.mag <= 0) {
-      this.startReload();
+      if (state.reserve > 0) {
+        this.startReload();
+      } else if (now - this.lastEmptyClickAt >= 260) {
+        this.lastEmptyClickAt = now;
+        this.onEmptyClick?.();
+      }
       return false;
     }
 
@@ -739,6 +790,16 @@ export class WeaponSystem {
     this.muzzleFlashMesh.scale.setScalar(fScale);
     this.muzzleLight.intensity = 4.5;
 
+    // Eject spinning brass shell casing for ballistic firearms
+    if (
+      cfg.id !== 'energy_rifle' &&
+      cfg.id !== 'special_railgun' &&
+      cfg.id !== 'rocket_launcher' &&
+      cfg.id !== 'grenade_launcher'
+    ) {
+      this.spawnShellCasing();
+    }
+
     if (state.mag === 0 && state.reserve > 0) {
       this.startReload();
     }
@@ -752,38 +813,134 @@ export class WeaponSystem {
     const state = this.ammoState[cfg.id];
     if (state.mag >= eff.magSize || state.reserve <= 0) return false;
     this.reloading = true;
+    this.reloadStage = 0;
     this.reloadStartTime = performance.now();
     this.reloadEndTime = this.reloadStartTime + eff.reloadTimeMs;
     return true;
   }
 
+  triggerMeleeLunge(): void {
+    this.meleeKick = 1.0;
+  }
+
   spawnTracer(start: THREE.Vector3, end: THREE.Vector3, color = '#ffdd88'): void {
     const dist = start.distanceTo(end);
     if (dist < 0.4) return;
-    const geo = new THREE.CylinderGeometry(0.012, 0.012, Math.min(dist, 120), 4);
-    geo.rotateX(Math.PI / 2);
-    const mat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.78
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    let mesh = this.tracerPool.pop();
+    if (!mesh) {
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.78
+      });
+      mesh = new THREE.Mesh(this.sharedTracerGeo, mat);
+    } else {
+      (mesh.material as THREE.MeshBasicMaterial).color.set(color);
+      mesh.visible = true;
+    }
+    mesh.scale.set(1, 1, Math.min(dist, 120));
     mesh.position.copy(start).lerp(end, 0.5);
     mesh.lookAt(end);
-    this.scene.add(mesh);
+    if (!mesh.parent) this.scene.add(mesh);
     this.tracers.push({ mesh, expiresAt: performance.now() + 80 });
   }
 
-  spawnExplosion(point: THREE.Vector3, radius: number): void {
-    const geo = new THREE.SphereGeometry(0.5, 12, 10);
-    const mat = new THREE.MeshBasicMaterial({
-      color: '#ff6b2b',
-      transparent: true,
-      opacity: 0.78
+  spawnProjectile(
+    start: THREE.Vector3,
+    target: THREE.Vector3,
+    kind: 'rocket' | 'grenade40' | 'frag',
+    speed = 38,
+    onImpact?: (pos: THREE.Vector3) => void
+  ): void {
+    const group = new THREE.Group();
+    if (kind === 'rocket') {
+      const body = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.34, 8),
+        new THREE.MeshStandardMaterial({ color: '#47553d', roughness: 0.48, metalness: 0.55 })
+      );
+      body.rotation.x = Math.PI / 2;
+      group.add(body);
+      const tip = new THREE.Mesh(
+        new THREE.ConeGeometry(0.042, 0.12, 8),
+        new THREE.MeshStandardMaterial({ color: '#8a2b22', roughness: 0.45, metalness: 0.4 })
+      );
+      tip.rotation.x = Math.PI / 2;
+      tip.position.z = 0.22;
+      group.add(tip);
+      const flame = new THREE.Mesh(
+        new THREE.ConeGeometry(0.035, 0.18, 6),
+        new THREE.MeshBasicMaterial({ color: '#ff8c2a' })
+      );
+      flame.rotation.x = -Math.PI / 2;
+      flame.position.z = -0.25;
+      group.add(flame);
+    } else if (kind === 'grenade40') {
+      const shell = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.032, 0.11, 8),
+        new THREE.MeshStandardMaterial({ color: '#4d5d3b', roughness: 0.5, metalness: 0.45 })
+      );
+      shell.rotation.x = Math.PI / 2;
+      group.add(shell);
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.032, 8, 6),
+        new THREE.MeshStandardMaterial({ color: '#d4a63a', roughness: 0.38, metalness: 0.72 })
+      );
+      cap.position.z = 0.055;
+      group.add(cap);
+    } else {
+      const frag = new THREE.Mesh(
+        new THREE.SphereGeometry(0.058, 10, 8),
+        new THREE.MeshStandardMaterial({ color: '#3b4a33', roughness: 0.65, metalness: 0.35 })
+      );
+      group.add(frag);
+      const spoon = new THREE.Mesh(
+        new THREE.BoxGeometry(0.024, 0.04, 0.03),
+        new THREE.MeshStandardMaterial({ color: '#9ca3af', roughness: 0.35, metalness: 0.8 })
+      );
+      spoon.position.y = 0.055;
+      group.add(spoon);
+    }
+
+    const delta = target.clone().sub(start);
+    const dist = Math.max(0.5, delta.length());
+    const flightTime = THREE.MathUtils.clamp(dist / speed, 0.06, 0.9);
+    const gravity = kind === 'rocket' ? 0 : kind === 'grenade40' ? 9.5 : 15.5;
+    const velocity = new THREE.Vector3(
+      delta.x / flightTime,
+      delta.y / flightTime + 0.5 * gravity * flightTime,
+      delta.z / flightTime
+    );
+
+    group.position.copy(start);
+    group.lookAt(target);
+    this.scene.add(group);
+    this.projectiles.push({
+      mesh: group,
+      velocity,
+      gravity,
+      tumble: kind === 'frag',
+      elapsed: 0,
+      maxTime: flightTime,
+      onImpact
     });
-    const mesh = new THREE.Mesh(geo, mat);
+  }
+
+  spawnExplosion(point: THREE.Vector3, radius: number): void {
+    let mesh = this.explosionPool.pop();
+    if (!mesh) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: '#ff6b2b',
+        transparent: true,
+        opacity: 0.78
+      });
+      mesh = new THREE.Mesh(this.sharedExplosionGeo, mat);
+    } else {
+      (mesh.material as THREE.MeshBasicMaterial).opacity = 0.78;
+      mesh.scale.setScalar(1);
+      mesh.visible = true;
+    }
     mesh.position.copy(point);
-    this.scene.add(mesh);
+    if (!mesh.parent) this.scene.add(mesh);
     this.explosions.push({
       mesh,
       maxScale: Math.max(2, radius * 1.4),
@@ -808,6 +965,31 @@ export class WeaponSystem {
     this.effectsQuality = effectsQuality;
     this.particleQuality = particleQuality;
     this.weaponBobScale = Math.max(0, Math.min(1, weaponBobIntensity));
+  }
+
+  private spawnShellCasing(): void {
+    const cam = this.viewModelRoot.parent;
+    if (!cam) return;
+    const mesh = this.shellPool.pop() || new THREE.Mesh(this.sharedShellGeo, this.sharedShellMat);
+    mesh.visible = true;
+    const portLocal = new THREE.Vector3(
+      this.viewModelRoot.position.x + 0.05,
+      this.viewModelRoot.position.y + 0.03,
+      this.viewModelRoot.position.z - 0.14
+    );
+    cam.localToWorld(portLocal);
+    mesh.position.copy(portLocal);
+
+    const rightWorld = new THREE.Vector3(1, 0.55, 0.15)
+      .applyQuaternion(cam.quaternion)
+      .normalize()
+      .multiplyScalar(2.4 + Math.random() * 0.9);
+    if (!mesh.parent) this.scene.add(mesh);
+    this.shells.push({
+      mesh,
+      velocity: rightWorld,
+      expiresAt: performance.now() + 650
+    });
   }
 
   spawnImpactSparks(point: THREE.Vector3, isFlesh: boolean): void {
@@ -836,24 +1018,48 @@ export class WeaponSystem {
       });
     }
 
-    // Subtle dust/smoke puff on environment impact
+    // Subtle dust/smoke puff + impact decal on environment impact
     if (!isFlesh && this.effectsQuality !== 'low') {
-      const puffGeo = new THREE.SphereGeometry(0.08, 6, 5);
-      const puffMat = new THREE.MeshBasicMaterial({
-        color: '#b8b5ab',
-        transparent: true,
-        opacity: 0.42,
-        depthWrite: false
-      });
-      const puff = new THREE.Mesh(puffGeo, puffMat);
+      let puff = this.smokePool.pop();
+      if (!puff) {
+        const puffMat = new THREE.MeshBasicMaterial({
+          color: '#b8b5ab',
+          transparent: true,
+          opacity: 0.42,
+          depthWrite: false
+        });
+        puff = new THREE.Mesh(this.sharedSmokeGeo, puffMat);
+      } else {
+        (puff.material as THREE.MeshBasicMaterial).opacity = 0.42;
+        puff.scale.setScalar(1);
+        puff.visible = true;
+      }
       puff.position.copy(point);
-      this.scene.add(puff);
+      if (!puff.parent) this.scene.add(puff);
       this.smokePuffs.push({
         mesh: puff,
         velocity: new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.8 + Math.random() * 0.5, (Math.random() - 0.5) * 0.6),
         startedAt: performance.now(),
         durationMs: 360
       });
+
+      // Ring-buffered flat bullet-hole decal oriented toward the shooter camera
+      let decal = this.decalRing[this.decalCursor];
+      if (!decal) {
+        decal = new THREE.Mesh(this.sharedDecalGeo, this.sharedDecalMat);
+        this.scene.add(decal);
+        this.decalRing[this.decalCursor] = decal;
+      }
+      decal.position.copy(point);
+      const cam = this.viewModelRoot.parent;
+      if (cam) {
+        const camWorld = new THREE.Vector3();
+        cam.getWorldPosition(camWorld);
+        decal.lookAt(camWorld);
+        const dirToCam = camWorld.sub(point).normalize();
+        decal.position.addScaledVector(dirToCam, 0.015);
+      }
+      this.decalCursor = (this.decalCursor + 1) % 48;
     }
   }
 
@@ -892,6 +1098,7 @@ export class WeaponSystem {
     this.recoilRotY = THREE.MathUtils.lerp(this.recoilRotY, 0, Math.min(1, dt * 14));
     this.recoilRotZ = THREE.MathUtils.lerp(this.recoilRotZ, 0, Math.min(1, dt * 14));
     this.slideKick = THREE.MathUtils.lerp(this.slideKick, 0, Math.min(1, dt * 24));
+    this.meleeKick = THREE.MathUtils.lerp(this.meleeKick, 0, Math.min(1, dt * 11));
     this.equipDropOffset = THREE.MathUtils.lerp(this.equipDropOffset, 0, Math.min(1, dt * 12));
 
     // Slide / bolt blowback animation
@@ -908,6 +1115,16 @@ export class WeaponSystem {
     if (this.reloading) {
       const total = Math.max(1, this.reloadEndTime - this.reloadStartTime);
       const t = THREE.MathUtils.clamp((now - this.reloadStartTime) / total, 0, 1);
+      if (this.reloadStage === 0 && t >= 0.06) {
+        this.reloadStage = 1;
+        this.onReloadStage?.('mag_out');
+      } else if (this.reloadStage === 1 && t >= 0.52) {
+        this.reloadStage = 2;
+        this.onReloadStage?.('mag_in');
+      } else if (this.reloadStage === 2 && t >= 0.82) {
+        this.reloadStage = 3;
+        this.onReloadStage?.('bolt_rack');
+      }
       reloadDropY = -0.11 * Math.sin(t * Math.PI);
       reloadTiltX = -0.42 * Math.sin(t * Math.PI);
       reloadTiltZ = 0.36 * Math.sin(t * Math.PI);
@@ -944,34 +1161,38 @@ export class WeaponSystem {
     );
     this.viewModelRoot.position.z = THREE.MathUtils.lerp(
       this.viewModelRoot.position.z,
-      targetZ + this.recoilOffsetZ,
+      targetZ + this.recoilOffsetZ - this.meleeKick * 0.28,
       Math.min(1, dt * 18)
     );
 
     this.viewModelRoot.rotation.x = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.x,
-      this.recoilRotX + reloadTiltX + this.equipDropOffset * 1.2,
+      this.recoilRotX + reloadTiltX + this.equipDropOffset * 1.2 - this.meleeKick * 0.35,
       Math.min(1, dt * 14)
     );
     this.viewModelRoot.rotation.y = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.y,
-      this.recoilRotY,
+      this.recoilRotY + this.meleeKick * 0.55,
       Math.min(1, dt * 14)
     );
     this.viewModelRoot.rotation.z = THREE.MathUtils.lerp(
       this.viewModelRoot.rotation.z,
-      this.recoilRotZ + reloadTiltZ,
+      this.recoilRotZ + reloadTiltZ + this.meleeKick * 0.45,
       Math.min(1, dt * 12)
     );
 
-    // Update impact smoke puffs
+    // Update impact smoke puffs (object-pooled)
     for (let i = this.smokePuffs.length - 1; i >= 0; i--) {
       const p = this.smokePuffs[i];
       const progress = (now - p.startedAt) / p.durationMs;
       if (progress >= 1) {
-        this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
-        (p.mesh.material as THREE.Material).dispose();
+        p.mesh.visible = false;
+        if (this.smokePool.length < 32) {
+          this.smokePool.push(p.mesh);
+        } else {
+          this.scene.remove(p.mesh);
+          (p.mesh.material as THREE.Material).dispose();
+        }
         this.smokePuffs.splice(i, 1);
       } else {
         p.mesh.position.addScaledVector(p.velocity, dt);
@@ -980,13 +1201,17 @@ export class WeaponSystem {
       }
     }
 
-    // Update tracers
+    // Update tracers (object-pooled)
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       if (now >= this.tracers[i].expiresAt) {
         const t = this.tracers[i];
-        this.scene.remove(t.mesh);
-        t.mesh.geometry.dispose();
-        (t.mesh.material as THREE.Material).dispose();
+        t.mesh.visible = false;
+        if (this.tracerPool.length < 32) {
+          this.tracerPool.push(t.mesh);
+        } else {
+          this.scene.remove(t.mesh);
+          (t.mesh.material as THREE.Material).dispose();
+        }
         this.tracers.splice(i, 1);
       }
     }
@@ -996,14 +1221,63 @@ export class WeaponSystem {
       const e = this.explosions[i];
       const progress = (now - e.startedAt) / e.durationMs;
       if (progress >= 1) {
-        this.scene.remove(e.mesh);
-        e.mesh.geometry.dispose();
-        (e.mesh.material as THREE.Material).dispose();
+        e.mesh.visible = false;
+        if (this.explosionPool.length < 16) {
+          this.explosionPool.push(e.mesh);
+        } else {
+          this.scene.remove(e.mesh);
+          (e.mesh.material as THREE.Material).dispose();
+        }
         this.explosions.splice(i, 1);
       } else {
         const s = 0.5 + progress * e.maxScale;
         e.mesh.scale.setScalar(s);
         (e.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 0.8 * (1 - progress));
+      }
+    }
+
+    // Update flying projectiles (rockets, 40mm grenades, thrown frags)
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      p.elapsed += dt;
+      p.velocity.y -= p.gravity * dt;
+      p.mesh.position.addScaledVector(p.velocity, dt);
+      if (p.tumble) {
+        p.mesh.rotation.x += dt * 11;
+        p.mesh.rotation.z += dt * 8;
+      } else {
+        const lookTarget = p.mesh.position.clone().add(p.velocity);
+        p.mesh.lookAt(lookTarget);
+      }
+      if (p.elapsed >= p.maxTime || p.mesh.position.y <= 0.08) {
+        const impactPos = p.mesh.position.clone();
+        this.scene.remove(p.mesh);
+        p.mesh.traverse((obj) => {
+          if ((obj as THREE.Mesh).geometry) (obj as THREE.Mesh).geometry.dispose();
+          const m = (obj as THREE.Mesh).material;
+          if (m) (Array.isArray(m) ? m : [m]).forEach((mat) => mat.dispose());
+        });
+        this.projectiles.splice(i, 1);
+        p.onImpact?.(impactPos);
+      }
+    }
+
+    // Update ejected brass shell casings
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const sh = this.shells[i];
+      if (now >= sh.expiresAt || sh.mesh.position.y <= 0.02) {
+        sh.mesh.visible = false;
+        if (this.shellPool.length < 24) {
+          this.shellPool.push(sh.mesh);
+        } else {
+          this.scene.remove(sh.mesh);
+        }
+        this.shells.splice(i, 1);
+      } else {
+        sh.velocity.y -= 14 * dt;
+        sh.mesh.position.addScaledVector(sh.velocity, dt);
+        sh.mesh.rotation.x += dt * 22;
+        sh.mesh.rotation.y += dt * 16;
       }
     }
 

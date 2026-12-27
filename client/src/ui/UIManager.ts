@@ -53,6 +53,7 @@ import {
 } from '../multiplayer/LocalDiscovery.js';
 import type { SettingsStore } from '../state/SettingsStore.js';
 import { SettingsPanel } from './SettingsPanel.js';
+import type { BotDifficulty } from '../ai/BotManager.js';
 
 export type MenuTab =
   | 'play'
@@ -78,7 +79,7 @@ type MpScreen =
   | 'local_ip';
 
 export interface UIActions {
-  onStartPractice: (mapId: MapId, botCount: number) => void;
+  onStartPractice: (mapId: MapId, botCount: number, difficulty?: BotDifficulty) => void;
   onQuickMatch: (mode: GameMode, mapId?: MapId) => void;
   onCreateOnlineRoom: (config: Partial<RoomConfig>) => void;
   onJoinOnlineRoom: (roomId: string, inviteCode?: string) => void;
@@ -106,6 +107,7 @@ export interface UIActions {
   onClearWeaponPreview: () => void;
   onResumeMatch: () => void;
   onLeaveMatch: () => void;
+  onRematch: () => void;
   onPlayClickSound: () => void;
   getDeviceProfile: () => DeviceCapabilityProfile;
   getPerfSnapshot: () => PerformanceSnapshot;
@@ -123,6 +125,7 @@ export class UIManager {
   private selectedMap: MapId = 'military_base';
   private selectedMode: GameMode = 'tdm';
   private practiceBots = 5;
+  private practiceDifficulty: BotDifficulty = 'veteran';
 
   private onlineRooms: RoomSummary[] = [];
   private serverOnline = false;
@@ -138,6 +141,25 @@ export class UIManager {
   private scanningLocal = false;
   private localProbeStatus: { text: string; ok: boolean } | null = null;
   private localHostInfo: LocalHostInfo | null = null;
+  private localHostForm: {
+    name: string;
+    mapId: MapId;
+    mode: GameMode;
+    maxPlayers: number;
+    timeLimitSeconds: number;
+    scoreLimit: number;
+    friendlyFire: boolean;
+    fillWithBots: boolean;
+  } = {
+    name: '',
+    mapId: 'military_base',
+    mode: 'tdm',
+    maxPlayers: 8,
+    timeLimitSeconds: 300,
+    scoreLimit: 25,
+    friendlyFire: false,
+    fillWithBots: false
+  };
 
   // Lobby state
   private lobbySnapshot: RoomStateSnapshot | null = null;
@@ -169,6 +191,9 @@ export class UIManager {
   private mobileNavOpen = false;
   private paused = false;
   private pausedAsHost = false;
+  private pausedSettingsOpen = false;
+  private loadingMessage: string | null = null;
+  private charDragCleanup: (() => void) | null = null;
   private matchSummary: MatchSummary | null = null;
   private settingsPanel: SettingsPanel;
   private lastRenderedViewKey = '';
@@ -569,12 +594,30 @@ export class UIManager {
     }
   }
 
+  setLoading(message: string | null): void {
+    this.loadingMessage = message;
+    this.render();
+  }
+
   private render(): void {
     this.persistSessionState();
     const prevScroll =
       this.root.querySelector('.lobby-shell')?.scrollTop ??
       this.root.querySelector('.menu-content')?.scrollTop ??
       0;
+
+    if (this.loadingMessage) {
+      this.root.innerHTML = `
+        <div class="modal-backdrop">
+          <div class="modal-box" style="text-align:center;max-width:420px;">
+            <div class="brand-tag">Tactical Combat Command</div>
+            <h2 style="margin:8px 0 10px;letter-spacing:2px;">OPERATION <span style="color:var(--amber);">STRIKE</span></h2>
+            <p style="margin:0;color:var(--sand);font-size:13px;letter-spacing:1px;">${this.loadingMessage}</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
 
     if (this.matchSummary) {
       this.renderMatchSummaryModal();
@@ -693,6 +736,10 @@ export class UIManager {
     `;
 
     this.bindMenuEvents();
+    if (!shouldAnimateTab && prevScroll > 0) {
+      const contentEl = this.root.querySelector('.menu-content');
+      if (contentEl) contentEl.scrollTop = prevScroll;
+    }
   }
 
   private renderTabContent(): string {
@@ -755,6 +802,7 @@ export class UIManager {
         <div class="btn-row" style="margin-bottom:14px;">
           <button class="btn ${this.selectedMode === 'tdm' ? 'btn-primary' : ''}" data-mode="tdm">Team Deathmatch</button>
           <button class="btn ${this.selectedMode === 'ffa' ? 'btn-primary' : ''}" data-mode="ffa">Free For All</button>
+          <button class="btn ${this.selectedMode === 'domination' ? 'btn-primary' : ''}" data-mode="domination">Domination</button>
           <button class="btn ${this.selectedMode === 'practice' ? 'btn-primary' : ''}" data-mode="practice">AI Practice</button>
         </div>
 
@@ -877,6 +925,7 @@ export class UIManager {
                 <select id="oc-mode" class="input">
                   <option value="tdm">Team Deathmatch</option>
                   <option value="ffa">Free For All</option>
+                  <option value="domination">Domination</option>
                 </select>
               </div>
               <div class="form-row">
@@ -1036,19 +1085,20 @@ export class UIManager {
               }
               <div class="form-row">
                 <label>Local Room Name</label>
-                <input id="lh-name" class="input" value="${this.store.prefs.callsign}'s LAN Game" maxlength="24" />
+                <input id="lh-name" class="input" value="${this.localHostForm.name || `${this.store.prefs.callsign}'s LAN Game`}" maxlength="24" />
               </div>
               <div class="form-row">
                 <label>Battlefield Map</label>
                 <select id="lh-map" class="input">
-                  ${MAP_LIST.map((m) => `<option value="${m.id}">${m.name} (${m.subtitle})</option>`).join('')}
+                  ${MAP_LIST.map((m) => `<option value="${m.id}" ${this.localHostForm.mapId === m.id ? 'selected' : ''}>${m.name} (${m.subtitle})</option>`).join('')}
                 </select>
               </div>
               <div class="form-row">
                 <label>Game Mode</label>
                 <select id="lh-mode" class="input">
-                  <option value="tdm">Team Deathmatch</option>
-                  <option value="ffa">Free For All</option>
+                  <option value="tdm" ${this.localHostForm.mode === 'tdm' ? 'selected' : ''}>Team Deathmatch</option>
+                  <option value="ffa" ${this.localHostForm.mode === 'ffa' ? 'selected' : ''}>Free For All</option>
+                  <option value="domination" ${this.localHostForm.mode === 'domination' ? 'selected' : ''}>Domination</option>
                 </select>
               </div>
             </div>
@@ -1056,32 +1106,32 @@ export class UIManager {
               <div class="form-row">
                 <label>Maximum Players</label>
                 <select id="lh-max" class="input">
-                  <option value="4">4 Players</option>
-                  <option value="8" selected>8 Players</option>
-                  <option value="12">12 Players</option>
+                  <option value="4" ${this.localHostForm.maxPlayers === 4 ? 'selected' : ''}>4 Players</option>
+                  <option value="8" ${this.localHostForm.maxPlayers === 8 ? 'selected' : ''}>8 Players</option>
+                  <option value="12" ${this.localHostForm.maxPlayers === 12 ? 'selected' : ''}>12 Players</option>
                 </select>
               </div>
               <div class="form-row">
                 <label>Match Duration</label>
                 <select id="lh-duration" class="input">
-                  <option value="180">3 Minutes</option>
-                  <option value="300" selected>5 Minutes</option>
-                  <option value="600">10 Minutes</option>
+                  <option value="180" ${this.localHostForm.timeLimitSeconds === 180 ? 'selected' : ''}>3 Minutes</option>
+                  <option value="300" ${this.localHostForm.timeLimitSeconds === 300 ? 'selected' : ''}>5 Minutes</option>
+                  <option value="600" ${this.localHostForm.timeLimitSeconds === 600 ? 'selected' : ''}>10 Minutes</option>
                 </select>
               </div>
               <div class="form-row">
                 <label>Score Limit</label>
                 <select id="lh-score" class="input">
-                  <option value="15">15 Eliminations</option>
-                  <option value="25" selected>25 Eliminations</option>
-                  <option value="50">50 Eliminations</option>
+                  <option value="15" ${this.localHostForm.scoreLimit === 15 ? 'selected' : ''}>15 Eliminations</option>
+                  <option value="25" ${this.localHostForm.scoreLimit === 25 ? 'selected' : ''}>25 Eliminations</option>
+                  <option value="50" ${this.localHostForm.scoreLimit === 50 ? 'selected' : ''}>50 Eliminations</option>
                 </select>
               </div>
               <div class="form-row">
-                <label><input id="lh-ff" type="checkbox" /> Friendly Fire ON</label>
+                <label><input id="lh-ff" type="checkbox" ${this.localHostForm.friendlyFire ? 'checked' : ''} /> Friendly Fire ON</label>
               </div>
               <div class="form-row">
-                <label><input id="lh-bots" type="checkbox" /> Fill open slots with AI Bots</label>
+                <label><input id="lh-bots" type="checkbox" ${this.localHostForm.fillWithBots ? 'checked' : ''} /> Fill open slots with AI Bots</label>
               </div>
             </div>
           </div>
@@ -1341,6 +1391,7 @@ export class UIManager {
                 <select id="lb-mode" class="input" ${isHost ? '' : 'disabled'}>
                   <option value="tdm" ${snap.mode === 'tdm' ? 'selected' : ''}>Team Deathmatch</option>
                   <option value="ffa" ${snap.mode === 'ffa' ? 'selected' : ''}>Free For All</option>
+                  <option value="domination" ${snap.mode === 'domination' ? 'selected' : ''}>Domination</option>
                 </select>
               </div>
               <div class="form-row">
@@ -1490,6 +1541,22 @@ export class UIManager {
           <label>Enemy AI Bots: <span id="practice-bots-val">${this.practiceBots}</span></label>
           <input id="practice-bots-range" type="range" min="1" max="8" value="${this.practiceBots}" />
         </div>
+        <div class="form-row" style="margin-bottom:14px;">
+          <label>Bot Difficulty</label>
+          <div class="btn-row">
+            <button class="btn ${this.practiceDifficulty === 'recruit' ? 'btn-primary' : ''}" data-bot-diff="recruit">Recruit</button>
+            <button class="btn ${this.practiceDifficulty === 'veteran' ? 'btn-primary' : ''}" data-bot-diff="veteran">Veteran</button>
+            <button class="btn ${this.practiceDifficulty === 'elite' ? 'btn-primary' : ''}" data-bot-diff="elite">Elite</button>
+          </div>
+        </div>
+        ${
+          (this.store.prefs.practiceBadges?.length ?? 0) > 0
+            ? `<div style="margin-bottom:14px;">
+                <div style="font-size:11px;color:#c8b07a;letter-spacing:1.2px;margin-bottom:6px;">OFFLINE PRACTICE BADGES</div>
+                <div class="btn-row">${this.store.prefs.practiceBadges!.map((b) => `<span class="badge" style="color:#f5c16c;">★ ${b}</span>`).join('')}</div>
+              </div>`
+            : ''
+        }
         <button id="btn-start-practice" class="btn btn-primary">Launch Practice Match</button>
       </div>
     `;
@@ -2467,6 +2534,28 @@ export class UIManager {
   }
 
   private renderPauseModal(): void {
+    if (this.pausedSettingsOpen) {
+      this.root.innerHTML = `
+        <div class="modal-backdrop">
+          <div class="modal-box" style="max-width:920px;width:94vw;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <strong style="letter-spacing:1.6px;color:var(--sand);">IN-MATCH SETTINGS</strong>
+              <button id="btn-pause-settings-back" class="btn btn-sm btn-primary" type="button">Back to Pause</button>
+            </div>
+            ${this.settingsPanel.render()}
+          </div>
+        </div>
+      `;
+      this.root.querySelector('#btn-pause-settings-back')?.addEventListener('click', () => {
+        this.actions.onPlayClickSound();
+        this.settingsPanel.cancelKeyCapture();
+        this.pausedSettingsOpen = false;
+        this.render();
+      });
+      this.settingsPanel.bind(this.root);
+      return;
+    }
+
     this.root.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-box" style="text-align:center;">
@@ -2474,6 +2563,7 @@ export class UIManager {
           <h2 style="margin:6px 0 18px;letter-spacing:2px;">OPERATION STRIKE</h2>
           <div class="btn-row" style="justify-content:center;">
             <button id="btn-resume" class="btn btn-primary">Resume Combat</button>
+            <button id="btn-pause-settings" class="btn">Settings</button>
             <button id="btn-pause-fullscreen" class="btn">${this.isFullscreen() ? 'Exit Fullscreen' : 'Fullscreen'}</button>
             ${
               this.pausedAsHost
@@ -2488,6 +2578,11 @@ export class UIManager {
     this.root.querySelector('#btn-resume')?.addEventListener('click', () => {
       this.actions.onPlayClickSound();
       this.actions.onResumeMatch();
+    });
+    this.root.querySelector('#btn-pause-settings')?.addEventListener('click', () => {
+      this.actions.onPlayClickSound();
+      this.pausedSettingsOpen = true;
+      this.render();
     });
     this.root.querySelector('#btn-pause-fullscreen')?.addEventListener('click', () => {
       this.actions.onPlayClickSound();
@@ -2575,11 +2670,17 @@ export class UIManager {
             </tbody>
           </table></div>
           <div class="btn-row" style="justify-content:flex-end;">
-            <button id="btn-summary-menu" class="btn btn-primary">Return to Menu</button>
+            <button id="btn-summary-rematch" class="btn btn-primary">Rematch</button>
+            <button id="btn-summary-menu" class="btn">Return to Menu</button>
           </div>
         </div>
       </div>
     `;
+    this.root.querySelector('#btn-summary-rematch')?.addEventListener('click', () => {
+      this.actions.onPlayClickSound();
+      this.matchSummary = null;
+      this.actions.onRematch();
+    });
     this.root.querySelector('#btn-summary-menu')?.addEventListener('click', () => {
       this.matchSummary = null;
       this.actions.onLeaveMatch();
@@ -2611,9 +2712,11 @@ export class UIManager {
     this.root.querySelectorAll<HTMLElement>('[data-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.actions.onPlayClickSound();
+        const wasMp = this.activeTab === 'multiplayer';
+        this.settingsPanel.cancelKeyCapture();
         this.mobileNavOpen = false;
         this.activeTab = btn.dataset.tab as MenuTab;
-        if (this.activeTab === 'multiplayer') this.mpScreen = 'hub';
+        if (this.activeTab === 'multiplayer' && wasMp) this.mpScreen = 'hub';
         this.pendingPurchaseWeapon = null;
         this.statusMessage = null;
         if (this.activeTab === 'shop') {
@@ -2682,24 +2785,34 @@ export class UIManager {
     });
 
     // Interactive 3D preview rotation, drag & zoom
+    if (this.charDragCleanup) {
+      this.charDragCleanup();
+      this.charDragCleanup = null;
+    }
     const stage = this.root.querySelector('#char-preview-stage') as HTMLElement | null;
     if (stage) {
       let dragging = false;
       let lastX = 0;
+      const onMove = (e: PointerEvent) => {
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        lastX = e.clientX;
+        this.actions.onRotatePreview(dx * 0.012);
+      };
+      const onUp = () => {
+        dragging = false;
+      };
       stage.addEventListener('pointerdown', (e) => {
         if ((e.target as HTMLElement).closest('button')) return;
         dragging = true;
         lastX = e.clientX;
       });
-      window.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        const dx = e.clientX - lastX;
-        lastX = e.clientX;
-        this.actions.onRotatePreview(dx * 0.012);
-      });
-      window.addEventListener('pointerup', () => {
-        dragging = false;
-      });
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      this.charDragCleanup = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+      };
     }
     this.root.querySelector('#btn-prev-rot-l')?.addEventListener('click', () => this.actions.onRotatePreview(-0.55));
     this.root.querySelector('#btn-prev-rot-r')?.addEventListener('click', () => this.actions.onRotatePreview(0.55));
@@ -2795,6 +2908,12 @@ export class UIManager {
         this.actions.onPlayClickSound();
         const cosId = btn.dataset.toggleCos!;
         const equip = btn.dataset.toggleCosEq === '1';
+        const isPurchase = btn.textContent?.includes('OC') && btn.dataset.armed !== '1';
+        if (isPurchase) {
+          btn.dataset.armed = '1';
+          btn.textContent = 'Confirm Buy?';
+          return;
+        }
         try {
           const res = await this.api.toggleCharacterCosmetic(
             this.store.prefs.token,
@@ -2925,9 +3044,15 @@ export class UIManager {
       });
     });
 
-    this.root.querySelector('#btn-gs-upgrade')?.addEventListener('click', async () => {
+    this.root.querySelector('#btn-gs-upgrade')?.addEventListener('click', async (e) => {
       if (!this.store.prefs.token) return;
       this.actions.onPlayClickSound();
+      const btn = e.currentTarget as HTMLButtonElement;
+      if (btn.dataset.armed !== '1') {
+        btn.dataset.armed = '1';
+        btn.textContent = 'Confirm Upgrade?';
+        return;
+      }
       try {
         const res = await this.api.upgradeWeapon(this.store.prefs.token, this.selectedGunsmithWeapon);
         this.profile = res.profile;
@@ -2947,6 +3072,11 @@ export class UIManager {
         this.actions.onPlayClickSound();
         const attId = btn.dataset.gsAtt!;
         const equip = btn.dataset.gsAttEq === '1';
+        if (btn.textContent?.includes('OC') && btn.dataset.armed !== '1') {
+          btn.dataset.armed = '1';
+          btn.textContent = 'Confirm Buy?';
+          return;
+        }
         try {
           const res = await this.api.toggleAttachment(
             this.store.prefs.token,
@@ -2971,6 +3101,11 @@ export class UIManager {
         if (!this.store.prefs.token) return;
         this.actions.onPlayClickSound();
         const skinId = btn.dataset.gsSkin!;
+        if (btn.textContent?.includes('OC') && btn.dataset.armed !== '1') {
+          btn.dataset.armed = '1';
+          btn.textContent = 'Confirm Buy?';
+          return;
+        }
         try {
           const res = await this.api.equipSkin(
             this.store.prefs.token,
@@ -3125,8 +3260,28 @@ export class UIManager {
     });
 
     // Local Host Game
+    const snapshotLocalHostForm = () => {
+      const nameEl = this.root.querySelector('#lh-name') as HTMLInputElement | null;
+      const mapEl = this.root.querySelector('#lh-map') as HTMLSelectElement | null;
+      const modeEl = this.root.querySelector('#lh-mode') as HTMLSelectElement | null;
+      const maxEl = this.root.querySelector('#lh-max') as HTMLSelectElement | null;
+      const durEl = this.root.querySelector('#lh-duration') as HTMLSelectElement | null;
+      const scoreEl = this.root.querySelector('#lh-score') as HTMLSelectElement | null;
+      const ffEl = this.root.querySelector('#lh-ff') as HTMLInputElement | null;
+      const botsEl = this.root.querySelector('#lh-bots') as HTMLInputElement | null;
+      if (nameEl) this.localHostForm.name = nameEl.value;
+      if (mapEl) this.localHostForm.mapId = mapEl.value as MapId;
+      if (modeEl) this.localHostForm.mode = modeEl.value as GameMode;
+      if (maxEl) this.localHostForm.maxPlayers = Number(maxEl.value);
+      if (durEl) this.localHostForm.timeLimitSeconds = Number(durEl.value);
+      if (scoreEl) this.localHostForm.scoreLimit = Number(scoreEl.value);
+      if (ffEl) this.localHostForm.friendlyFire = ffEl.checked;
+      if (botsEl) this.localHostForm.fillWithBots = botsEl.checked;
+    };
+
     this.root.querySelector('#btn-lh-check')?.addEventListener('click', async () => {
       this.actions.onPlayClickSound();
+      snapshotLocalHostForm();
       const url = (this.root.querySelector('#lh-url') as HTMLInputElement).value;
       this.localHostUrlInput = url;
       const res = await probeLocalHost(url);
@@ -3257,7 +3412,7 @@ export class UIManager {
     this.root.querySelector('#btn-deploy-now')?.addEventListener('click', () => {
       this.actions.onPlayClickSound();
       if (this.selectedMode === 'practice' || !this.serverOnline) {
-        this.actions.onStartPractice(this.selectedMap, this.practiceBots);
+        this.actions.onStartPractice(this.selectedMap, this.practiceBots, this.practiceDifficulty);
       } else {
         this.actions.onQuickMatch(this.selectedMode, this.selectedMap);
       }
@@ -3265,7 +3420,7 @@ export class UIManager {
 
     this.root.querySelector('#btn-quick-practice')?.addEventListener('click', () => {
       this.actions.onPlayClickSound();
-      this.actions.onStartPractice(this.selectedMap, this.practiceBots);
+      this.actions.onStartPractice(this.selectedMap, this.practiceBots, this.practiceDifficulty);
     });
 
     const botRange = this.root.querySelector('#practice-bots-range') as HTMLInputElement | null;
@@ -3275,20 +3430,17 @@ export class UIManager {
       if (v) v.textContent = String(this.practiceBots);
     });
 
-    this.root.querySelector('#btn-start-practice')?.addEventListener('click', () => {
-      this.actions.onPlayClickSound();
-      this.actions.onStartPractice(this.selectedMap, this.practiceBots);
-    });
-
-    this.root.querySelectorAll<HTMLElement>('[data-char]').forEach((card) => {
-      card.addEventListener('click', () => {
+    this.root.querySelectorAll<HTMLElement>('[data-bot-diff]').forEach((btn) => {
+      btn.addEventListener('click', () => {
         this.actions.onPlayClickSound();
-        const charId = card.dataset.char!;
-        this.store.updatePrefs({ selectedCharacterId: charId });
-        this.actions.onPreviewCharacter(charId);
-        this.syncPrefsToServer();
+        this.practiceDifficulty = btn.dataset.botDiff as BotDifficulty;
         this.render();
       });
+    });
+
+    this.root.querySelector('#btn-start-practice')?.addEventListener('click', () => {
+      this.actions.onPlayClickSound();
+      this.actions.onStartPractice(this.selectedMap, this.practiceBots, this.practiceDifficulty);
     });
 
     this.root.querySelectorAll<HTMLElement>('[data-weapon]').forEach((card) => {
@@ -3296,9 +3448,17 @@ export class UIManager {
         this.actions.onPlayClickSound();
         const slot = card.dataset.slot as 'primary' | 'secondary' | 'tacticalSlot';
         const wId = card.dataset.weapon as WeaponId;
-        this.store.updatePrefs({
-          loadout: { ...this.store.prefs.loadout, [slot]: wId }
-        });
+        const cur = { ...this.store.prefs.loadout };
+        const prevInSlot = cur[slot];
+        if (prevInSlot === wId) return;
+        // Swap if the chosen weapon is already equipped in another slot so all 3 slots stay unique
+        for (const other of ['primary', 'secondary', 'tacticalSlot'] as const) {
+          if (other !== slot && cur[other] === wId) {
+            cur[other] = prevInSlot;
+          }
+        }
+        cur[slot] = wId;
+        this.store.updatePrefs({ loadout: cur });
         this.syncPrefsToServer();
         this.render();
       });

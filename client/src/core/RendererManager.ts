@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { AdvancedGraphicsSettings, GraphicsQuality } from '@operation-strike/shared';
 import { GRAPHICS_PRESETS } from '@operation-strike/shared';
 
@@ -8,6 +12,9 @@ export class RendererManager {
   private quality: GraphicsQuality = 'medium';
   private advanced: AdvancedGraphicsSettings;
   private colorblindFilter = '';
+  private composer: EffectComposer | null = null;
+  private renderPass: RenderPass | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
 
   constructor(canvas: HTMLCanvasElement, quality: GraphicsQuality, advanced?: AdvancedGraphicsSettings) {
     this.canvas = canvas;
@@ -66,7 +73,13 @@ export class RendererManager {
       this.renderer.toneMappingExposure = 1.0;
     } else {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      this.renderer.toneMappingExposure = adv.bloom ? 1.15 : adv.postProcessing === 'high' ? 1.1 : 1.04;
+      this.renderer.toneMappingExposure = adv.bloom ? 1.1 : adv.postProcessing === 'high' ? 1.08 : 1.04;
+    }
+
+    if (this.bloomPass) {
+      this.bloomPass.strength = adv.postProcessing === 'high' ? 0.34 : 0.22;
+      this.bloomPass.radius = 0.35;
+      this.bloomPass.threshold = 0.88;
     }
 
     this.applyCanvasPostFilters();
@@ -86,18 +99,7 @@ export class RendererManager {
   }
 
   private applyCanvasPostFilters(): void {
-    const filters: string[] = [];
-    if (this.advanced.postProcessing !== 'off') {
-      if (this.advanced.bloom) {
-        filters.push('contrast(1.06) saturate(1.12) brightness(1.03)');
-      } else if (this.advanced.postProcessing === 'high') {
-        filters.push('contrast(1.04) saturate(1.06)');
-      }
-    }
-    if (this.colorblindFilter) {
-      filters.push(this.colorblindFilter);
-    }
-    this.canvas.style.filter = filters.join(' ');
+    this.canvas.style.filter = this.colorblindFilter;
   }
 
   getQuality(): GraphicsQuality {
@@ -112,9 +114,34 @@ export class RendererManager {
     const w = Math.max(1, window.innerWidth);
     const h = Math.max(1, window.innerHeight);
     this.renderer.setSize(w, h, false);
+    this.composer?.setSize(w, h);
   };
 
   render(scene: THREE.Scene, camera: THREE.Camera): void {
+    const useWebGlBloom = this.advanced.postProcessing !== 'off' && this.advanced.bloom;
+    if (useWebGlBloom) {
+      if (!this.composer) {
+        const w = Math.max(1, window.innerWidth);
+        const h = Math.max(1, window.innerHeight);
+        this.composer = new EffectComposer(this.renderer);
+        this.renderPass = new RenderPass(scene, camera);
+        this.bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(w, h),
+          this.advanced.postProcessing === 'high' ? 0.34 : 0.22,
+          0.35,
+          0.88
+        );
+        this.composer.addPass(this.renderPass);
+        this.composer.addPass(this.bloomPass);
+        this.composer.addPass(new OutputPass());
+        this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      } else if (this.renderPass) {
+        this.renderPass.scene = scene;
+        this.renderPass.camera = camera;
+      }
+      this.composer.render();
+      return;
+    }
     this.renderer.render(scene, camera);
   }
 
@@ -123,6 +150,7 @@ export class RendererManager {
     window.removeEventListener('orientationchange', this.resize);
     document.removeEventListener('fullscreenchange', this.resize);
     window.visualViewport?.removeEventListener('resize', this.resize);
+    this.composer?.dispose();
     this.renderer.dispose();
   }
 }

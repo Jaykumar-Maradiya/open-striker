@@ -3,6 +3,11 @@ export class RateLimiter {
 
   allow(key: string, maxRequests: number, windowMs: number): boolean {
     const now = Date.now();
+    if (this.buckets.size > 500) {
+      for (const [k, v] of this.buckets) {
+        if (now >= v.resetAt) this.buckets.delete(k);
+      }
+    }
     const entry = this.buckets.get(key);
     if (!entry || now >= entry.resetAt) {
       this.buckets.set(key, { count: 1, resetAt: now + windowMs });

@@ -473,3 +473,68 @@ test('QA-STRESS: Multi-room concurrent load & clean teardown (6 rooms, 12 socket
     await server.close();
   }
 });
+
+test('QA-ADVERSARIAL: Speed-hack cumulative velocity budget, team balance cap & authenticated room:reconnect hijack prevention', () => {
+  const room = new GameRoom(
+    'adv-room-1',
+    'ADV111',
+    {
+      name: 'Adversarial Test',
+      mode: 'tdm',
+      mapId: 'military_base',
+      maxPlayers: 4,
+      scoreLimit: 30,
+      timeLimitSeconds: 300,
+      fillWithBots: false,
+      friendlyFire: false,
+      isPrivate: true,
+      scope: 'online'
+    },
+    createSilentCallbacks(),
+    true
+  );
+
+  try {
+    // 1. Team-size balance cap: 3 players cannot all stack Alpha in a 4-player lobby
+    room.addHumanPlayer({ socketId: 'p1', userId: 'u1', sessionId: 's1', name: 'One', characterId: 'vanguard', weaponId: 'pistol' });
+    room.addHumanPlayer({ socketId: 'p2', userId: 'u2', sessionId: 's2', name: 'Two', characterId: 'vanguard', weaponId: 'pistol' });
+    room.addHumanPlayer({ socketId: 'p3', userId: 'u3', sessionId: 's3', name: 'Three', characterId: 'vanguard', weaponId: 'pistol' });
+    const err1 = room.setPlayerTeam('p1', 'alpha');
+    const err2 = room.setPlayerTeam('p2', 'alpha');
+    const err3 = room.setPlayerTeam('p3', 'alpha');
+    assert.equal(err1, null);
+    assert.ok(err2 !== null || err3 !== null, 'Team stacking beyond ceil(maxPlayers/2) must be rejected');
+
+    // 2. Authenticated room:reconnect hijack prevention
+    room.markDisconnected('p1');
+    const hijackNoToken = room.reconnectPlayer('evil-sock', 's1', null);
+    assert.equal(hijackNoToken, null, 'Reconnect without authToken must be rejected for authenticated user');
+    const hijackWrongToken = room.reconnectPlayer('evil-sock', 's1', 'u2');
+    assert.equal(hijackWrongToken, null, 'Reconnect with mismatched userId must be rejected');
+    const validReconnect = room.reconnectPlayer('p1-new', 's1', 'u1');
+    assert.ok(validReconnect !== null, 'Reconnect with matching userId must succeed');
+
+    // 3. Speed-hack cumulative velocity budget (65 rapid packets trying +1.2m each)
+    room.startMatch('p1-new');
+    const startSnap = room.getSnapshot().players.find((p) => p.id === 'p1-new')!;
+    const startX = startSnap.position.x;
+    for (let i = 1; i <= 40; i++) {
+      const cur = room.getSnapshot().players.find((p) => p.id === 'p1-new')!;
+      room.handleInput('p1-new', {
+        seq: i,
+        position: { x: cur.position.x + 1.2, y: 0, z: cur.position.z },
+        yaw: 0,
+        pitch: 0,
+        crouching: false,
+        aiming: false,
+        animState: 'sprint',
+        weaponId: 'pistol'
+      });
+    }
+    const afterSnap = room.getSnapshot().players.find((p) => p.id === 'p1-new')!;
+    const totalMoved = Math.abs(afterSnap.position.x - startX);
+    assert.ok(totalMoved <= 6.5, `Cumulative velocity budget should cap burst speedhack (moved ${totalMoved.toFixed(2)}m)`);
+  } finally {
+    room.destroy();
+  }
+});

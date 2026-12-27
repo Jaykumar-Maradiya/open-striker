@@ -7,6 +7,7 @@ export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
 export type AntiAliasingMode = 'off' | 'fxaa' | 'msaa';
 export type OffLowHigh = 'off' | 'low' | 'high';
 export type ViewDistanceMode = 'near' | 'medium' | 'far';
+export type WeatherPreset = 'auto' | 'sunny' | 'cloudy' | 'rain' | 'fog';
 export type FpsLimitOption = 0 | 30 | 45 | 60 | 90 | 120; // 0 = Unlimited
 
 export interface AdvancedGraphicsSettings {
@@ -20,6 +21,7 @@ export interface AdvancedGraphicsSettings {
   particleQuality: Quality3;
   vegetationDensity: Quality3;
   viewDistance: ViewDistanceMode;
+  weather?: WeatherPreset;
   renderResolution: number; // 50..100 percent
   postProcessing: OffLowHigh;
   motionBlur: boolean;
@@ -144,12 +146,14 @@ export interface AccessibilitySettings {
   reducedMotion: boolean;
   hudScale: number; // 0.8..1.25
   subtitles: boolean;
+  rotatingMinimap?: boolean;
 }
 
 export interface AudioSettings {
   masterVolume: number;
   sfxVolume: number;
   ambientVolume: number;
+  musicVolume: number;
 }
 
 export interface FullGameSettings {
@@ -189,6 +193,7 @@ export interface FullGameSettings {
   masterVolume: number;
   sfxVolume: number;
   ambientVolume: number;
+  musicVolume: number;
   accessibility: AccessibilitySettings;
 }
 
@@ -205,6 +210,7 @@ export interface SyncedUserSettings {
   masterVolume?: number;
   sfxVolume?: number;
   ambientVolume?: number;
+  musicVolume?: number;
 }
 
 export const GRAPHICS_PRESETS: Record<ResolvedGraphicsTier, AdvancedGraphicsSettings> = {
@@ -484,7 +490,8 @@ export const DEFAULT_ACCESSIBILITY: AccessibilitySettings = {
   colorblindMode: 'none',
   reducedMotion: false,
   hudScale: 1.0,
-  subtitles: true
+  subtitles: true,
+  rotatingMinimap: true
 };
 
 export function createDefaultFullSettings(
@@ -519,6 +526,7 @@ export function createDefaultFullSettings(
     masterVolume: 0.75,
     sfxVolume: 0.85,
     ambientVolume: 0.45,
+    musicVolume: 0.35,
     accessibility: { ...DEFAULT_ACCESSIBILITY }
   };
 }
@@ -562,6 +570,7 @@ export function sanitizeFullSettings(
     ? (fpsNum as FpsLimitOption)
     : presetAdv.fpsLimit;
 
+  const WEATHER_MODES: readonly WeatherPreset[] = ['auto', 'sunny', 'cloudy', 'rain', 'fog'];
   const advancedGraphics: AdvancedGraphicsSettings = {
     textureQuality: pick(advRaw.textureQuality, Q3, presetAdv.textureQuality),
     shadowQuality: pick(advRaw.shadowQuality, SHADOW_Q, presetAdv.shadowQuality),
@@ -573,6 +582,7 @@ export function sanitizeFullSettings(
     particleQuality: pick(advRaw.particleQuality, Q3, presetAdv.particleQuality),
     vegetationDensity: pick(advRaw.vegetationDensity, Q3, presetAdv.vegetationDensity),
     viewDistance: pick(advRaw.viewDistance, VD, presetAdv.viewDistance),
+    weather: pick(advRaw.weather, WEATHER_MODES, 'auto'),
     renderResolution: Math.round(clamp(advRaw.renderResolution, 50, 100, presetAdv.renderResolution)),
     postProcessing: pick(advRaw.postProcessing, OLH, presetAdv.postProcessing),
     motionBlur: typeof advRaw.motionBlur === 'boolean' ? advRaw.motionBlur : presetAdv.motionBlur,
@@ -680,7 +690,8 @@ export function sanitizeFullSettings(
     ),
     reducedMotion: typeof accRaw.reducedMotion === 'boolean' ? accRaw.reducedMotion : false,
     hudScale: clamp(accRaw.hudScale, 0.8, 1.25, 1.0),
-    subtitles: typeof accRaw.subtitles === 'boolean' ? accRaw.subtitles : true
+    subtitles: typeof accRaw.subtitles === 'boolean' ? accRaw.subtitles : true,
+    rotatingMinimap: typeof accRaw.rotatingMinimap === 'boolean' ? accRaw.rotatingMinimap : true
   };
 
   const inputDevice = pick(
@@ -715,6 +726,7 @@ export function sanitizeFullSettings(
     masterVolume: clamp(raw.masterVolume, 0, 1, 0.75),
     sfxVolume: clamp(raw.sfxVolume, 0, 1, 0.85),
     ambientVolume: clamp(raw.ambientVolume, 0, 1, 0.45),
+    musicVolume: clamp(raw.musicVolume, 0, 1, 0.35),
     accessibility
   };
 }

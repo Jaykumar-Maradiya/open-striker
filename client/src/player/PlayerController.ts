@@ -26,6 +26,7 @@ export class PlayerController {
   private smoothLookX = 0;
   private smoothLookY = 0;
   private footstepTimer = 0;
+  private vaultTimer = 0;
   onFootstep?: (sprinting: boolean) => void;
 
   reset(spawn: Vec3, yaw = 0): void {
@@ -44,6 +45,7 @@ export class PlayerController {
     this.smoothLookX = 0;
     this.smoothLookY = 0;
     this.footstepTimer = 0;
+    this.vaultTimer = 0;
   }
 
   applyLookAdvanced(
@@ -150,32 +152,38 @@ export class PlayerController {
     const wishX = forwardX * this.smoothMoveZ + rightX * this.smoothMoveX;
     const wishZ = forwardZ * this.smoothMoveZ + rightZ * this.smoothMoveX;
 
-    // Optional Auto-Vault over low cover (<= 1.0m) while moving forward
+    // True Climb / Vault over waist-high cover (0.38m – 1.38m) when autoVault is enabled or jumping at cover
     let triggerJump = actions.jump;
+    let vaultBoost = 1.0;
     if (
-      !triggerJump &&
-      movSettings?.autoVault &&
       this.grounded &&
       !this.prone &&
-      this.smoothMoveZ > 0.55
+      this.smoothMoveZ > 0.45 &&
+      (movSettings?.autoVault || actions.jump)
     ) {
       const lowHit = physics.raycastStatic(
-        { x: this.position.x, y: this.position.y + 0.45, z: this.position.z },
+        { x: this.position.x, y: this.position.y + 0.42, z: this.position.z },
         { x: forwardX, y: 0, z: forwardZ },
-        0.75
+        0.78
       );
       const highHit = physics.raycastStatic(
-        { x: this.position.x, y: this.position.y + 1.25, z: this.position.z },
+        { x: this.position.x, y: this.position.y + 1.38, z: this.position.z },
         { x: forwardX, y: 0, z: forwardZ },
-        0.85
+        0.92
       );
       if (lowHit !== null && highHit === null) {
         triggerJump = true;
+        this.vaultTimer = 0.24;
       }
     }
 
+    if (this.vaultTimer > 0) {
+      this.vaultTimer = Math.max(0, this.vaultTimer - dt);
+      vaultBoost = 1.25;
+    }
+
     if (this.grounded && triggerJump) {
-      this.velocityY = 8.4;
+      this.velocityY = this.vaultTimer > 0 ? 9.6 : 8.4;
       this.grounded = false;
       this.crouching = false;
       this.prone = false;
@@ -185,9 +193,9 @@ export class PlayerController {
     if (this.velocityY < -28) this.velocityY = -28;
 
     const desiredDelta: Vec3 = {
-      x: wishX * speed * dt,
+      x: wishX * speed * vaultBoost * dt,
       y: this.velocityY * dt,
-      z: wishZ * speed * dt
+      z: wishZ * speed * vaultBoost * dt
     };
 
     const result = physics.movePlayer(desiredDelta);

@@ -15,10 +15,12 @@ import type {
   RoomJoinedPayload,
   RoomStateSnapshot,
   RoomSummary,
+  ScoreboardEntry,
   ServerToClientEvents,
   ShootPayload,
   ShotBroadcast,
   Team,
+  Vec3,
   WeaponId
 } from '@operation-strike/shared';
 
@@ -38,6 +40,14 @@ export interface NetworkCallbacks {
   onDamageTaken?: (dmg: DamageTakenPayload) => void;
   onKill?: (entry: KillFeedEntry) => void;
   onMatchEnd?: (summary: MatchSummary) => void;
+  onScoreboard?: (entries: ScoreboardEntry[]) => void;
+  onTacticalPing?: (payload: {
+    senderId: string;
+    senderName: string;
+    team: Team;
+    position: Vec3;
+    label: string;
+  }) => void;
 }
 
 function getOrCreateSessionId(): string {
@@ -55,6 +65,7 @@ function getOrCreateSessionId(): string {
 
 export class NetworkClient {
   private socket: Socket<ServerToClientEvents, ClientToServerEvents> | null = null;
+  private lastAuthToken: string | undefined;
   private callbacks: NetworkCallbacks;
   connected = false;
   scope: NetworkScope = 'online';
@@ -107,7 +118,8 @@ export class NetworkClient {
         if (this.activeRoomId) {
           sock.emit('room:reconnect', {
             roomId: this.activeRoomId,
-            sessionId: this.sessionId
+            sessionId: this.sessionId,
+            authToken: this.lastAuthToken
           });
         } else {
           sock.emit('rooms:fetch');
@@ -153,6 +165,8 @@ export class NetworkClient {
       sock.on('game:damageTaken', (dmg) => this.callbacks.onDamageTaken?.(dmg));
       sock.on('game:kill', (entry) => this.callbacks.onKill?.(entry));
       sock.on('game:matchEnd', (summary) => this.callbacks.onMatchEnd?.(summary));
+      sock.on('game:scoreboard', (entries) => this.callbacks.onScoreboard?.(entries));
+      sock.on('game:tacticalPing', (ping) => this.callbacks.onTacticalPing?.(ping));
       sock.on('game:pong', (clientTime) => {
         this.pingMs = Math.max(1, Math.round(performance.now() - clientTime));
       });
@@ -184,10 +198,12 @@ export class NetworkClient {
   }
 
   createRoom(payload: CreateRoomPayload): void {
+    if (payload.token) this.lastAuthToken = payload.token;
     this.socket?.emit('room:create', { ...payload, sessionId: this.sessionId });
   }
 
   joinRoom(payload: JoinRoomPayload): void {
+    if (payload.token) this.lastAuthToken = payload.token;
     this.socket?.emit('room:join', { ...payload, sessionId: this.sessionId });
   }
 
@@ -238,6 +254,14 @@ export class NetworkClient {
     this.socket?.emit('player:shoot', payload);
   }
 
+  sendMelee(payload: { origin: Vec3; direction: Vec3 }): void {
+    this.socket?.emit('player:melee', payload);
+  }
+
+  sendGrenade(payload: { origin: Vec3; direction: Vec3 }): void {
+    this.socket?.emit('player:grenade', payload);
+  }
+
   sendReload(): void {
     this.socket?.emit('player:reload');
   }
@@ -248,6 +272,10 @@ export class NetworkClient {
 
   sendSelectCharacter(characterId: string): void {
     this.socket?.emit('player:selectCharacter', characterId);
+  }
+
+  sendTacticalPing(payload: { position: Vec3; label: string }): void {
+    this.socket?.emit('player:tacticalPing', payload);
   }
 
   dispose(): void {

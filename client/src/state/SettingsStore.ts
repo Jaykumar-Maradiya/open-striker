@@ -96,6 +96,7 @@ export interface LocalPlayerPrefs {
   selectedCharacterId: string;
   loadout: WeaponLoadout;
   token: string | null;
+  practiceBadges?: string[];
 }
 
 export const DEFAULT_PREFS: LocalPlayerPrefs = {
@@ -299,7 +300,8 @@ export class SettingsStore {
       adaptiveGraphics: this.settings.adaptiveGraphics,
       masterVolume: this.settings.masterVolume,
       sfxVolume: this.settings.sfxVolume,
-      ambientVolume: this.settings.ambientVolume
+      ambientVolume: this.settings.ambientVolume,
+      musicVolume: this.settings.musicVolume
     };
   }
 
@@ -317,7 +319,8 @@ export class SettingsStore {
       adaptiveGraphics: synced.adaptiveGraphics,
       masterVolume: synced.masterVolume,
       sfxVolume: synced.sfxVolume,
-      ambientVolume: synced.ambientVolume
+      ambientVolume: synced.ambientVolume,
+      musicVolume: synced.musicVolume
     });
   }
 

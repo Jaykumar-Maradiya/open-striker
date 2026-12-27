@@ -248,6 +248,10 @@ export function setupSocketHandler(
     });
 
     socket.on('room:reconnect', (payload) => {
+      if (!rateLimiter.allow(`${socket.id}:reconnect`, 5, 10_000)) {
+        socket.emit('room:error', 'Too many reconnect attempts.');
+        return;
+      }
       if (!payload?.roomId || !payload?.sessionId) {
         socket.emit('room:error', 'Invalid reconnect session.');
         return;
@@ -257,7 +261,8 @@ export function setupSocketHandler(
         socket.emit('room:error', 'Previous room is no longer available.');
         return;
       }
-      const restored = room.reconnectPlayer(socket.id, payload.sessionId);
+      const verified = payload.authToken ? verifyToken(payload.authToken) : null;
+      const restored = room.reconnectPlayer(socket.id, payload.sessionId, verified?.userId ?? null);
       if (!restored) {
         socket.emit('room:error', 'Session expired. Please rejoin the room.');
         return;
@@ -293,7 +298,8 @@ export function setupSocketHandler(
       if (!rateLimiter.allow(`${socket.id}:team`, 12, 3000)) return;
       const room = roomManager.getRoomForSocket(socket.id);
       if (!room) return;
-      room.setPlayerTeam(socket.id, team);
+      const err = room.setPlayerTeam(socket.id, team);
+      if (err) socket.emit('room:error', err);
     });
 
     socket.on('lobby:updateConfig', (partial) => {
@@ -354,6 +360,22 @@ export function setupSocketHandler(
       room.handleShoot(socket.id, payload);
     });
 
+    socket.on('player:melee', (payload) => {
+      if (!rateLimiter.allow(`${socket.id}:melee`, 4, 1000)) return;
+      if (!payload || !isFiniteVec3(payload.origin) || !isFiniteVec3(payload.direction)) return;
+      const room = roomManager.getRoomForSocket(socket.id);
+      if (!room) return;
+      room.handleMelee(socket.id, payload);
+    });
+
+    socket.on('player:grenade', (payload) => {
+      if (!rateLimiter.allow(`${socket.id}:grenade`, 2, 1000)) return;
+      if (!payload || !isFiniteVec3(payload.origin) || !isFiniteVec3(payload.direction)) return;
+      const room = roomManager.getRoomForSocket(socket.id);
+      if (!room) return;
+      room.handleGrenade(socket.id, payload);
+    });
+
     socket.on('player:reload', () => {
       if (!rateLimiter.allow(`${socket.id}:reload`, 5, 1000)) return;
       const room = roomManager.getRoomForSocket(socket.id);
@@ -375,6 +397,23 @@ export function setupSocketHandler(
       const room = roomManager.getRoomForSocket(socket.id);
       if (!room) return;
       room.selectCharacter(socket.id, characterId);
+    });
+
+    socket.on('player:tacticalPing', (payload) => {
+      if (!rateLimiter.allow(`${socket.id}:pingmark`, 4, 2000)) return;
+      if (!payload || !isFiniteVec3(payload.position)) return;
+      const room = roomManager.getRoomForSocket(socket.id);
+      if (!room) return;
+      const snap = room.getSnapshot();
+      const sender = snap.players.find((p) => p.id === socket.id);
+      if (!sender) return;
+      io.to(room.id).emit('game:tacticalPing', {
+        senderId: sender.id,
+        senderName: sender.name,
+        team: sender.team,
+        position: payload.position,
+        label: String(payload.label || 'PING').slice(0, 12)
+      });
     });
 
     socket.on('game:ping', (clientTime) => {

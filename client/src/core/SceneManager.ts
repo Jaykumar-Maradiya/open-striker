@@ -75,10 +75,18 @@ export class SceneManager {
     this.fillLight.visible = adv.lightingQuality === 'high';
     this.fillLight.intensity = adv.reflections === 'high' ? 0.55 : 0.35;
     if (this.currentMap) {
+      const weather = this.resolveWeather(this.currentMap);
+      const weatherSunMult =
+        weather === 'rain' ? 0.68 : weather === 'fog' ? 0.76 : weather === 'cloudy' ? 0.85 : 1.0;
       this.sunLight.intensity =
         this.currentMap.sunIntensity *
+        weatherSunMult *
         (adv.lightingQuality === 'low' ? 0.85 : adv.lightingQuality === 'high' ? 1.08 : 1.0);
       this.hemiLight.intensity = this.currentMap.ambientIntensity * aoBoost;
+      if (this.skyUniforms) {
+        this.skyUniforms.cloudDensity.value =
+          weather === 'rain' ? 0.92 : weather === 'cloudy' ? 0.78 : weather === 'fog' ? 0.65 : 0.35;
+      }
       this.applyFogDistance(this.currentMap);
     }
   }
@@ -89,14 +97,28 @@ export class SceneManager {
     return 380;
   }
 
+  private resolveWeather(map: MapConfig): 'sunny' | 'cloudy' | 'rain' | 'fog' {
+    const w = this.advanced.weather || 'auto';
+    if (w !== 'auto') return w;
+    if (map.id === 'forest_outpost') return 'fog';
+    if (map.id === 'urban_combat') return 'cloudy';
+    return 'sunny';
+  }
+
   private applyFogDistance(map: MapConfig): void {
+    const weather = this.resolveWeather(map);
     const mult =
       this.advanced.viewDistance === 'near'
         ? 0.62
         : this.advanced.viewDistance === 'medium'
           ? 0.95
           : 1.35;
-    this.scene.fog = new THREE.Fog(map.fogColor, map.fogNear * mult, map.fogFar * mult);
+    const weatherFogMult = weather === 'fog' ? 0.58 : weather === 'rain' ? 0.72 : 1.0;
+    this.scene.fog = new THREE.Fog(
+      map.fogColor,
+      map.fogNear * mult * weatherFogMult,
+      map.fogFar * mult * weatherFogMult
+    );
   }
 
   applyMapAtmosphere(map: MapConfig): void {
@@ -166,8 +188,9 @@ export class SceneManager {
       map.sunPosition.y,
       map.sunPosition.z
     ).normalize();
+    const weather = this.resolveWeather(map);
     const cloudDensity =
-      map.id === 'desert_battlefield' ? 0.35 : map.id === 'urban_combat' ? 0.65 : 0.55;
+      weather === 'rain' ? 0.92 : weather === 'cloudy' ? 0.78 : weather === 'fog' ? 0.65 : 0.35;
 
     const geo = new THREE.SphereGeometry(320, 28, 18);
     this.skyUniforms = {

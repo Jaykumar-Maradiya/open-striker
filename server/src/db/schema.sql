@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS users (
   score INTEGER NOT NULL DEFAULT 0,
   headshots INTEGER NOT NULL DEFAULT 0,
   xp INTEGER NOT NULL DEFAULT 0,
+  saved_settings_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -158,7 +159,7 @@ CREATE TABLE IF NOT EXISTS character_catalog (
 );
 
 CREATE TABLE IF NOT EXISTS player_characters (
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   character_id VARCHAR(32) NOT NULL,
   equipped BOOLEAN NOT NULL DEFAULT FALSE,
   purchased_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -166,7 +167,7 @@ CREATE TABLE IF NOT EXISTS player_characters (
 );
 
 CREATE TABLE IF NOT EXISTS character_upgrades (
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   character_id VARCHAR(32) NOT NULL,
   armor_level INT NOT NULL DEFAULT 1 CHECK (armor_level BETWEEN 1 AND 5),
   movement_level INT NOT NULL DEFAULT 1 CHECK (movement_level BETWEEN 1 AND 5),
@@ -185,8 +186,23 @@ CREATE TABLE IF NOT EXISTS character_cosmetics (
   price_coins INT NOT NULL DEFAULT 0 CHECK (price_coins >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS player_unlocked_cosmetics (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cosmetic_id VARCHAR(48) NOT NULL,
+  unlocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, cosmetic_id)
+);
+
+CREATE TABLE IF NOT EXISTS player_unlocked_attachments (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  weapon_id TEXT NOT NULL,
+  attachment_id TEXT NOT NULL,
+  unlocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, weapon_id, attachment_id)
+);
+
 CREATE TABLE IF NOT EXISTS player_character_cosmetics (
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   character_id VARCHAR(32) NOT NULL,
   slot VARCHAR(24) NOT NULL,
   cosmetic_id VARCHAR(48) NOT NULL,
@@ -195,7 +211,7 @@ CREATE TABLE IF NOT EXISTS player_character_cosmetics (
 );
 
 CREATE TABLE IF NOT EXISTS character_mastery (
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   character_id VARCHAR(32) NOT NULL,
   character_xp INT NOT NULL DEFAULT 0,
   character_level INT NOT NULL DEFAULT 1,
@@ -208,15 +224,15 @@ CREATE TABLE IF NOT EXISTS character_mastery (
 );
 
 CREATE TABLE IF NOT EXISTS character_challenges (
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   challenge_id VARCHAR(64) NOT NULL,
   claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (user_id, challenge_id)
 );
 
 CREATE TABLE IF NOT EXISTS character_transactions (
-  id UUID PRIMARY KEY,
-  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   character_id VARCHAR(32) NOT NULL,
   tx_type VARCHAR(32) NOT NULL,
   amount INT NOT NULL,

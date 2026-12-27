@@ -74,6 +74,7 @@ export class InputManager {
   onSwitchWeaponSlot?: (slot: 0 | 1 | 2) => void;
   onMelee?: () => void;
   onGrenade?: () => void;
+  onCycleWeaponSlot?: (delta: 1 | -1) => void;
   onInteract?: () => void;
   onPauseToggle?: () => void;
   onPointerLockChange?: (locked: boolean) => void;
@@ -230,8 +231,12 @@ export class InputManager {
     out.sprint = btn(10); // L3
     out.crouch = btn(1); // B
 
+    // Raw stick axes; sensitivity, adsSensitivity, and invertY are applied once in PlayerController.applyLookAdvanced
+    out.lookX = rx * 14;
+    out.lookY = ry * 14;
+
     if (justPressed(2)) this.onReload?.(); // X
-    if (justPressed(3)) this.onSwitchWeaponSlot?.(1); // Y
+    if (justPressed(3)) this.onCycleWeaponSlot ? this.onCycleWeaponSlot(1) : this.onSwitchWeaponSlot?.(1); // Y
     if (justPressed(5)) this.onGrenade?.(); // RB
     if (justPressed(11)) this.onMelee?.(); // R3
     if (justPressed(4)) this.onToggleCamera?.(); // LB
@@ -398,8 +403,13 @@ export class InputManager {
 
   private onWheel = (e: WheelEvent): void => {
     if (!this.enabled || !this.pointerLocked) return;
-    if (e.deltaY > 0) this.onSwitchWeaponSlot?.(1);
-    else if (e.deltaY < 0) this.onSwitchWeaponSlot?.(0);
+    if (this.onCycleWeaponSlot) {
+      if (e.deltaY > 0) this.onCycleWeaponSlot(1);
+      else if (e.deltaY < 0) this.onCycleWeaponSlot(-1);
+    } else {
+      if (e.deltaY > 0) this.onSwitchWeaponSlot?.(1);
+      else if (e.deltaY < 0) this.onSwitchWeaponSlot?.(0);
+    }
   };
 
   private onPointerLock = (): void => {

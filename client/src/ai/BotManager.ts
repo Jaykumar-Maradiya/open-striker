@@ -18,6 +18,8 @@ import {
   type SoldierRig
 } from '../characters/CharacterFactory.js';
 
+export type BotDifficulty = 'recruit' | 'veteran' | 'elite';
+
 export interface PracticeBot {
   id: string;
   name: string;
@@ -64,13 +66,15 @@ const PRACTICE_BOT_NAMES = [
 export class BotManager {
   bots: PracticeBot[] = [];
   private scene: THREE.Scene;
+  private difficulty: BotDifficulty = 'veteran';
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
   }
 
-  spawnBots(map: MapConfig, count = 5): void {
+  spawnBots(map: MapConfig, count = 5, difficulty: BotDifficulty = 'veteran'): void {
     this.clear();
+    this.difficulty = difficulty;
     const weapons: WeaponId[] = ['assault_rifle', 'smg', 'shotgun', 'sniper_rifle'];
 
     for (let i = 0; i < count; i++) {
@@ -166,7 +170,13 @@ export class BotManager {
         }
       }
 
-      const speed = 4.4;
+      const diffScale =
+        this.difficulty === 'elite'
+          ? { speed: 1.15, acc: 1.35, dmg: 1.2, cd: 0.78 }
+          : this.difficulty === 'recruit'
+            ? { speed: 0.85, acc: 0.6, dmg: 0.75, cd: 1.35 }
+            : { speed: 1.0, acc: 1.0, dmg: 1.0, cd: 1.0 };
+      const speed = 4.4 * diffScale.speed;
       if (seesPlayer) {
         const dx = playerPos.x - bot.position.x;
         const dz = playerPos.z - bot.position.z;
@@ -189,12 +199,24 @@ export class BotManager {
         bot.animState = 'walk';
 
         const weapon = WEAPONS[bot.weaponId];
-        const cooldown = Math.max(420, (60 / weapon.fireRateRpm) * 1000 * 2.5);
-        if (now - bot.lastShotAt >= cooldown) {
+        const cooldown = Math.max(320, (60 / weapon.fireRateRpm) * 1000 * 2.5 * diffScale.cd);
+        if (now - bot.lastShotAt >= cooldown && distToPlayer <= weapon.range) {
           bot.lastShotAt = now;
-          // 35% accuracy so practice feels intense yet fair
-          const hitPlayer = Math.random() < (distToPlayer < 16 ? 0.45 : 0.28);
-          const damage = hitPlayer ? Math.round(weapon.damage * 0.45) : 0;
+          const baseAcc = distToPlayer < 12 ? 0.48 : distToPlayer < 26 ? 0.34 : 0.2;
+          const acc = Math.min(0.85, baseAcc * diffScale.acc);
+          const hitPlayer = Math.random() < acc;
+          const falloff =
+            distToPlayer > weapon.falloffStart
+              ? Math.max(
+                  weapon.minDamageRatio,
+                  1 -
+                    (distToPlayer - weapon.falloffStart) /
+                      Math.max(1, weapon.falloffEnd - weapon.falloffStart)
+                )
+              : 1.0;
+          const damage = hitPlayer
+            ? Math.max(1, Math.round(weapon.damage * 0.45 * falloff * diffScale.dmg))
+            : 0;
           const hitPoint = new THREE.Vector3(
             playerPos.x + (hitPlayer ? 0 : (Math.random() - 0.5) * 2.4),
             playerPos.y + 1.2 + (hitPlayer ? 0 : (Math.random() - 0.5) * 1.0),

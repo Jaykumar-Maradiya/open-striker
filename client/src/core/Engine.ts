@@ -3,6 +3,7 @@ import {
   MAPS,
   WEAPONS,
   computeEffectiveCharacterStats,
+  raycastMap,
   type AnimationState,
   type CharacterCosmeticSlot,
   type GameMode,
@@ -18,7 +19,7 @@ import {
   type WeaponId,
   type WeaponUpgradeState
 } from '@operation-strike/shared';
-import { BotManager } from '../ai/BotManager.js';
+import { BotManager, type BotDifficulty } from '../ai/BotManager.js';
 import { AudioManager } from '../audio/AudioManager.js';
 import {
   createSoldierRig,
@@ -101,6 +102,11 @@ export class Engine {
   private practiceBravoScore = 0;
   private practiceTimeRemaining = 300;
   private practiceSaveTimer = 0;
+  private lastPracticeDifficulty: BotDifficulty = 'veteran';
+  private lastPracticeBotCount = 5;
+  private lastMeleeAt = 0;
+  private lastGrenadeAt = 0;
+  private wasGrounded = true;
 
   // Multiplayer & Lobby state
   private remoteActors = new Map<string, RemoteActor>();
@@ -145,6 +151,8 @@ export class Engine {
     this.weapons = new WeaponSystem(this.sceneMgr.scene, this.cameraCtrl.camera);
     this.bots = new BotManager(this.sceneMgr.scene);
     this.audio = new AudioManager();
+    this.weapons.onReloadStage = (stage) => this.audio.playReloadStage(stage);
+    this.weapons.onEmptyClick = () => this.audio.playEmptyClick();
     this.hud = new HUDManager(hudEl);
     this.mobile = new MobileControls(mobileEl, this.input);
     this.api = new ApiClient();
@@ -189,14 +197,23 @@ export class Engine {
       onMatchEnd: (summary) => {
         this.input.setEnabled(false);
         this.hud.setClickPromptVisible(false);
+        this.audio.playVictoryFanfare();
         this.ui.showMatchSummary(summary, this.localPlayerId);
         // Refresh profile so newly earned OC, XP, level & weapon mastery appear immediately
         void this.ui.refreshProfileFromServer();
+      },
+      onTacticalPing: (ping) => {
+        if (this.appState !== 'multiplayer') return;
+        const sameTeam = this.localTeam !== 'none' && ping.team === this.localTeam;
+        if (!sameTeam && ping.senderId !== this.localPlayerId) return;
+        this.hud.pushTacticalPing(ping.position.x, ping.position.z, ping.label);
+        this.hud.showSubtitle(`[${ping.senderName} PINGED TARGET]`, 1400);
       }
     });
 
     this.ui = new UIManager(uiEl, this.store, this.api, {
-      onStartPractice: (mapId, botCount) => this.startPractice(mapId, botCount),
+      onStartPractice: (mapId, botCount, difficulty) =>
+        this.startPractice(mapId, botCount, undefined, difficulty),
       onQuickMatch: (mode, mapId) => this.requestOnlineQuickMatch(mode, mapId),
       onCreateOnlineRoom: (cfg) => this.requestCreateOnlineRoom(cfg),
       onJoinOnlineRoom: (roomId, code) => this.requestJoinOnlineRoom(roomId, code),
@@ -243,6 +260,20 @@ export class Engine {
       onClearWeaponPreview: () => this.clearMenuWeaponPreview(),
       onResumeMatch: () => this.setPaused(false),
       onLeaveMatch: () => this.returnToMenu(),
+      onRematch: () => {
+        if (this.appState === 'practice') {
+          this.startPractice(
+            this.currentMap.id,
+            this.lastPracticeBotCount,
+            undefined,
+            this.lastPracticeDifficulty
+          );
+        } else if (this.appState === 'multiplayer' && this.latestSnapshot) {
+          this.network.startMatch();
+        } else {
+          this.returnToMenu();
+        }
+      },
       onPlayClickSound: () => this.audio.playUiClick(),
       getDeviceProfile: () => this.deviceProfile,
       getPerfSnapshot: () => this.perfMonitor.getSnapshot(),
@@ -327,8 +358,10 @@ export class Engine {
 
   async start(): Promise<void> {
     const resumeSession = this.store.getSessionState();
+    this.ui.setLoading('INITIALIZING PHYSICS & 3D ARENA...');
     await this.physics.init();
     this.setupMenuScene();
+    this.ui.setLoading(null);
 
     // Check if opened via an invitation link (?mode=online&code=XXXX or ?mode=local&host=...&code=XXXX)
     const handledInvite = await this.checkUrlInviteParams();
@@ -430,7 +463,9 @@ export class Engine {
     this.input.onReload = () => {
       if ((this.appState !== 'practice' && this.appState !== 'multiplayer') || this.paused || !this.localAlive) return;
       if (this.weapons.startReload()) {
-        this.audio.playReload();
+        if (this.store.settings.accessibility.subtitles) {
+          this.hud.showSubtitle('[RELOADING WEAPON]', 1200);
+        }
         if (this.appState === 'multiplayer') {
           this.network.sendReload();
         }
@@ -445,6 +480,12 @@ export class Engine {
       if (this.appState === 'multiplayer') {
         this.network.sendSwitchWeapon(wId);
       }
+    };
+
+    this.input.onCycleWeaponSlot = (delta) => {
+      const cur = this.weapons.getActiveSlot();
+      const next = (((cur + delta) % 3 + 3) % 3) as 0 | 1 | 2;
+      this.input.onSwitchWeaponSlot?.(next);
     };
 
     this.input.onPauseToggle = () => {
@@ -464,23 +505,129 @@ export class Engine {
 
     this.input.onMelee = () => {
       if ((this.appState !== 'practice' && this.appState !== 'multiplayer') || this.paused || !this.localAlive) return;
-      this.audio.playUiClick();
-      this.cameraCtrl.addShake(0.35);
-      this.hud.setBanner('MELEE STRIKE');
-      setTimeout(() => this.hud.setBanner(null), 500);
+      const now = performance.now();
+      if (now - this.lastMeleeAt < 650) return;
+      this.lastMeleeAt = now;
+      this.audio.playMelee();
+      this.weapons.triggerMeleeLunge();
+      this.cameraCtrl.addShake(0.28);
+
+      const ray = this.cameraCtrl.getAimRay();
+      if (this.appState === 'multiplayer') {
+        this.network.sendMelee({ origin: ray.origin, direction: ray.direction });
+      } else if (this.appState === 'practice') {
+        let hitAny = false;
+        for (const bot of this.bots.bots) {
+          if (!bot.alive) continue;
+          const dx = bot.position.x - ray.origin.x;
+          const dy = bot.position.y + 1.0 - ray.origin.y;
+          const dz = bot.position.z - ray.origin.z;
+          const dist = Math.hypot(dx, dy, dz);
+          if (dist <= 2.6 && dist > 0.01) {
+            const dot = (dx * ray.direction.x + dy * ray.direction.y + dz * ray.direction.z) / dist;
+            if (dot > 0.45) {
+              hitAny = true;
+              const outcome = this.bots.damageBot(bot.id, 75);
+              this.weapons.spawnImpactSparks(new THREE.Vector3(bot.position.x, 1.1, bot.position.z), true);
+              if (outcome?.killed) {
+                this.localKills += 1;
+                this.localScore += 125;
+                this.practiceAlphaScore += 1;
+                this.hud.pushKillFeed({
+                  id: String(Math.random()),
+                  killerId: this.localPlayerId,
+                  killerName: this.store.prefs.callsign,
+                  killerTeam: 'alpha',
+                  victimId: outcome.bot.id,
+                  victimName: outcome.bot.name,
+                  victimTeam: 'bravo',
+                  weaponId: 'pistol',
+                  headshot: false,
+                  timestamp: Date.now()
+                });
+              }
+            }
+          }
+        }
+        if (hitAny) {
+          this.hud.flashHitmarker(false);
+          this.audio.playHitmarker(false);
+        }
+      }
     };
 
     this.input.onGrenade = () => {
       if ((this.appState !== 'practice' && this.appState !== 'multiplayer') || this.paused || !this.localAlive) return;
-      this.audio.playGunshot('grenade_launcher', 0.85);
-      this.cameraCtrl.addShake(0.5);
+      const now = performance.now();
+      if (now - this.lastGrenadeAt < 4000) {
+        this.hud.setBanner('GRENADE RECHARGING...');
+        setTimeout(() => this.hud.setBanner(null), 500);
+        return;
+      }
+      this.lastGrenadeAt = now;
+      this.weapons.triggerMeleeLunge();
       const ray = this.cameraCtrl.getAimRay();
-      const target = new THREE.Vector3(
-        ray.origin.x + ray.direction.x * 16,
-        Math.max(0.4, ray.origin.y + ray.direction.y * 16),
-        ray.origin.z + ray.direction.z * 16
+      if (this.appState === 'multiplayer') {
+        this.network.sendGrenade({ origin: ray.origin, direction: ray.direction });
+      }
+      const wall = raycastMap(ray.origin, ray.direction, this.currentMap, 20);
+      const dist = wall ? Math.max(2, wall.distance - 0.35) : 16;
+      const startPos = new THREE.Vector3(
+        ray.origin.x + ray.direction.x * 0.65,
+        ray.origin.y + ray.direction.y * 0.65 - 0.08,
+        ray.origin.z + ray.direction.z * 0.65
       );
-      this.weapons.spawnExplosion(target, 3.2);
+      const target = new THREE.Vector3(
+        ray.origin.x + ray.direction.x * dist,
+        Math.max(0.35, ray.origin.y + ray.direction.y * dist - 0.3),
+        ray.origin.z + ray.direction.z * dist
+      );
+      this.weapons.spawnProjectile(startPos, target, 'frag', 24, (impactPos) => {
+        this.weapons.spawnExplosion(impactPos, 4.2);
+        this.audio.playExplosion(1, 0);
+        this.cameraCtrl.addShake(0.5);
+
+        if (this.appState === 'practice') {
+          let hitAny = false;
+          const blastOrigin = { x: impactPos.x, y: impactPos.y + 0.2, z: impactPos.z };
+          for (const bot of this.bots.bots) {
+            if (!bot.alive) continue;
+            const dx = bot.position.x - blastOrigin.x;
+            const dy = bot.position.y + 0.9 - blastOrigin.y;
+            const dz = bot.position.z - blastOrigin.z;
+            const d = Math.hypot(dx, dy, dz);
+            if (d <= 4.8 && d > 0.01) {
+              const los = raycastMap(blastOrigin, { x: dx / d, y: dy / d, z: dz / d }, this.currentMap, d);
+              if (!los || los.distance >= d - 0.35) {
+                hitAny = true;
+                const dmg = Math.max(20, Math.round((1 - d / 4.8) * 110));
+                const outcome = this.bots.damageBot(bot.id, dmg);
+                if (outcome?.killed) {
+                  this.localKills += 1;
+                  this.localScore += 110;
+                  this.practiceAlphaScore += 1;
+                  this.hud.pushKillFeed({
+                    id: String(Math.random()),
+                    killerId: this.localPlayerId,
+                    killerName: this.store.prefs.callsign,
+                    killerTeam: 'alpha',
+                    victimId: outcome.bot.id,
+                    victimName: outcome.bot.name,
+                    victimTeam: 'bravo',
+                    weaponId: 'grenade_launcher',
+                    headshot: false,
+                    timestamp: Date.now()
+                  });
+                }
+              }
+            }
+          }
+          if (hitAny) {
+            this.hud.flashHitmarker(false);
+            this.audio.playHitmarker(false);
+          }
+        }
+      });
       this.hud.setBanner('FRAG GRENADE DEPLOYED');
       setTimeout(() => this.hud.setBanner(null), 700);
     };
@@ -488,6 +635,19 @@ export class Engine {
     this.input.onInteract = () => {
       if ((this.appState !== 'practice' && this.appState !== 'multiplayer') || this.paused || !this.localAlive) return;
       this.audio.playUiClick();
+      const ray = this.cameraCtrl.getAimRay();
+      const wall = raycastMap(ray.origin, ray.direction, this.currentMap, 65);
+      const dist = wall ? wall.distance : 28;
+      const pingPos = {
+        x: ray.origin.x + ray.direction.x * dist,
+        y: Math.max(0, ray.origin.y + ray.direction.y * dist),
+        z: ray.origin.z + ray.direction.z * dist
+      };
+      this.hud.pushTacticalPing(pingPos.x, pingPos.z, 'PING');
+      this.hud.showSubtitle('[TACTICAL PING MARKED]', 1200);
+      if (this.appState === 'multiplayer') {
+        this.network.sendTacticalPing({ position: pingPos, label: 'PING' });
+      }
     };
   }
 
@@ -515,7 +675,7 @@ export class Engine {
       s.accessibility.reducedMotion ? 0 : s.movement.weaponBobIntensity
     );
     this.input.configure(s.keyBindings, s.movement, s.aimCamera.gamepad);
-    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.ambientVolume);
+    this.audio.setVolumes(s.masterVolume, s.sfxVolume, s.ambientVolume, s.musicVolume);
     this.mobile.applyLayout(this.isTabletHudActive() ? s.tabletHud : s.mobileHud);
     this.mobile.setSensitivity(
       s.aimCamera.touch.sensitivity,
@@ -835,8 +995,11 @@ export class Engine {
   private startPractice(
     mapId: MapId,
     botCount: number,
-    restoreSnap?: PracticeMatchSnapshot
+    restoreSnap?: PracticeMatchSnapshot,
+    difficulty: BotDifficulty = 'veteran'
   ): void {
+    this.lastPracticeBotCount = botCount;
+    this.lastPracticeDifficulty = difficulty;
     this.clearMatchEntities();
     this.clearMenuWeaponPreview();
     if (this.menuPreviewRig) {
@@ -892,7 +1055,7 @@ export class Engine {
     }
     this.spawnLocalRig();
     this.syncCameraVisibility();
-    this.bots.spawnBots(this.currentMap, botCount);
+    this.bots.spawnBots(this.currentMap, botCount, difficulty);
 
     this.saveLiveMatchState();
 
@@ -900,6 +1063,7 @@ export class Engine {
     this.hud.setVisible(true);
     this.input.setEnabled(true);
     this.updateMobileControlsVisibility();
+    this.audio.stopMenuMusic();
     this.audio.startAmbience();
 
     if (!this.isMobileControlsActive()) {
@@ -943,6 +1107,7 @@ export class Engine {
     this.hud.setVisible(true);
     this.input.setEnabled(true);
     this.updateMobileControlsVisibility();
+    this.audio.stopMenuMusic();
     this.audio.startAmbience();
 
     if (!this.isMobileControlsActive()) {
@@ -1062,13 +1227,36 @@ export class Engine {
     if (shot.shooterId !== this.localPlayerId) {
       const isEnergy = shot.weaponId === 'energy_rifle' || shot.weaponId === 'special_railgun';
       this.weapons.spawnTracer(start, end, isEnergy ? '#38bdf8' : '#ffae66');
-      const dist = start.distanceTo(
-        new THREE.Vector3(this.player.position.x, this.player.position.y, this.player.position.z)
-      );
-      this.audio.playGunshot(shot.weaponId, Math.max(0.1, 1 - dist / 75));
+      const dx = start.x - this.player.position.x;
+      const dy = start.y - this.player.position.y;
+      const dz = start.z - this.player.position.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const rightX = Math.cos(this.player.yaw);
+      const rightZ = -Math.sin(this.player.yaw);
+      const pan = dist > 0.5 ? Math.max(-1, Math.min(1, (dx * rightX + dz * rightZ) / dist)) : 0;
+      this.audio.playGunshot(shot.weaponId, Math.max(0.1, 1 - dist / 75), pan, shot.origin);
+      const shooterActor = this.remoteActors.get(shot.shooterId);
+      const isEnemy =
+        !shooterActor || this.localTeam === 'none' || shooterActor.state.team !== this.localTeam;
+      if (isEnemy) {
+        this.hud.pushRadarPing(shot.origin.x, shot.origin.z);
+        if (this.store.settings.accessibility.subtitles && dist < 45) {
+          this.hud.showSubtitle(`[ENEMY GUNFIRE: ${WEAPONS[shot.weaponId].shortName}]`, 1100);
+        }
+      }
     }
     if (WEAPONS[shot.weaponId].splashRadius > 0) {
       this.weapons.spawnExplosion(end, WEAPONS[shot.weaponId].splashRadius);
+      const edx = end.x - this.player.position.x;
+      const edz = end.z - this.player.position.z;
+      const eDist = Math.hypot(edx, end.y - this.player.position.y, edz);
+      const rightX = Math.cos(this.player.yaw);
+      const rightZ = -Math.sin(this.player.yaw);
+      const ePan = eDist > 0.5 ? Math.max(-1, Math.min(1, (edx * rightX + edz * rightZ) / eDist)) : 0;
+      this.audio.playExplosion(Math.max(0.12, 1 - eDist / 65), ePan, shot.hitPoint);
+      if (this.store.settings.accessibility.subtitles && eDist < 50) {
+        this.hud.showSubtitle('[EXPLOSION NEARBY]', 1300);
+      }
     }
     this.weapons.spawnImpactSparks(end, Boolean(shot.hitPlayerId));
   }
@@ -1221,6 +1409,13 @@ export class Engine {
         this.store.settings.movement
       );
 
+      if (this.wasGrounded && !this.player.grounded) {
+        this.audio.playJumpLand(false);
+      } else if (!this.wasGrounded && this.player.grounded) {
+        this.audio.playJumpLand(true);
+      }
+      this.wasGrounded = this.player.grounded;
+
       if (this.weapons.tryFire(actions.shoot)) {
         this.audio.playGunshot(wCfg.id, 1);
         this.player.applyRecoil(wEff.recoilPitch, wEff.recoilYaw);
@@ -1248,7 +1443,12 @@ export class Engine {
             ray.origin.z + ray.direction.z * 65
           );
           const isEnergy = wCfg.id === 'energy_rifle' || wCfg.id === 'special_railgun';
-          this.weapons.spawnTracer(muzzleStart, farEnd, isEnergy ? '#38bdf8' : '#ffdd88');
+          if (wCfg.id === 'rocket_launcher' || wCfg.id === 'grenade_launcher') {
+            const kind = wCfg.id === 'rocket_launcher' ? 'rocket' : 'grenade40';
+            this.weapons.spawnProjectile(muzzleStart, farEnd, kind, wCfg.id === 'rocket_launcher' ? 42 : 34);
+          } else {
+            this.weapons.spawnTracer(muzzleStart, farEnd, isEnergy ? '#38bdf8' : '#ffdd88');
+          }
         }
       }
     } else if (this.appState === 'practice' && now >= this.localRespawnAt) {
@@ -1263,8 +1463,28 @@ export class Engine {
       this.syncCameraVisibility();
     }
 
-    this.cameraCtrl.update(dt, this.player, this.physics, wEff.adsFov);
+    if (this.localAlive) {
+      const isScoped = wCfg.id === 'sniper_rifle' || wCfg.id === 'special_railgun';
+      this.cameraCtrl.update(dt, this.player, this.physics, wEff.adsFov, isScoped);
+    } else {
+      // Dedicated death-cam / spectator orbit with Rapier3D wall collision avoidance
+      let targetPos = this.player.position;
+      if (this.appState === 'multiplayer') {
+        for (const actor of this.remoteActors.values()) {
+          if (actor.state.alive && this.localTeam !== 'none' && actor.state.team === this.localTeam) {
+            targetPos = actor.state.position;
+            break;
+          }
+        }
+      }
+      this.cameraCtrl.updateDeathOrSpectatorCamera(dt, targetPos, this.physics);
+    }
     this.weapons.update(dt, this.player.aiming, this.player.moveSpeed, this.player.grounded);
+    this.audio.updateListener(this.player.position, {
+      x: -Math.sin(this.player.yaw),
+      y: 0,
+      z: -Math.cos(this.player.yaw)
+    });
 
     if (this.localRig) {
       this.localRig.root.position.set(
@@ -1303,7 +1523,8 @@ export class Engine {
       weaponId,
       aiming,
       this.currentMap,
-      this.bots.bots
+      this.bots.bots,
+      this.ui.getActiveWeaponUpgrades()
     );
 
     const startVec = new THREE.Vector3(
@@ -1315,10 +1536,25 @@ export class Engine {
     let anyHit = false;
     let anyHeadshot = false;
     const damagePerBot = new Map<string, { damage: number; headshot: boolean }>();
+    const wCfg = WEAPONS[weaponId];
 
     for (const r of results) {
-      this.weapons.spawnTracer(startVec, r.hitPoint);
-      this.weapons.spawnImpactSparks(r.hitPoint, Boolean(r.hitTargetId));
+      if (weaponId === 'rocket_launcher' || weaponId === 'grenade_launcher') {
+        const kind = weaponId === 'rocket_launcher' ? 'rocket' : 'grenade40';
+        const speed = weaponId === 'rocket_launcher' ? 42 : 34;
+        this.weapons.spawnProjectile(startVec, r.hitPoint, kind, speed, (impactPos) => {
+          this.weapons.spawnImpactSparks(impactPos, Boolean(r.hitTargetId));
+          this.weapons.spawnExplosion(impactPos, wCfg.splashRadius);
+          this.audio.playExplosion(0.75, 0);
+        });
+      } else {
+        this.weapons.spawnTracer(startVec, r.hitPoint);
+        this.weapons.spawnImpactSparks(r.hitPoint, Boolean(r.hitTargetId));
+        if (wCfg.splashRadius > 0) {
+          this.weapons.spawnExplosion(r.hitPoint, wCfg.splashRadius);
+          this.audio.playExplosion(0.75, 0);
+        }
+      }
       if (r.hitTargetId) {
         anyHit = true;
         anyHeadshot = anyHeadshot || r.headshot;
@@ -1328,6 +1564,14 @@ export class Engine {
           prev.headshot = prev.headshot || r.headshot;
         } else {
           damagePerBot.set(r.hitTargetId, { damage: r.damage, headshot: r.headshot });
+        }
+      }
+      if (r.splashHits) {
+        for (const sh of r.splashHits) {
+          anyHit = true;
+          const prev = damagePerBot.get(sh.targetId);
+          if (prev) prev.damage += sh.damage;
+          else damagePerBot.set(sh.targetId, { damage: sh.damage, headshot: false });
         }
       }
     }
@@ -1373,11 +1617,28 @@ export class Engine {
       const dist = evt.origin.distanceTo(
         new THREE.Vector3(this.player.position.x, this.player.position.y, this.player.position.z)
       );
-      this.audio.playGunshot(evt.bot.weaponId, Math.max(0.12, 1 - dist / 70));
+      const rightX = Math.cos(this.player.yaw);
+      const rightZ = -Math.sin(this.player.yaw);
+      const pan = Math.max(
+        -1,
+        Math.min(
+          1,
+          ((evt.origin.x - this.player.position.x) * rightX +
+            (evt.origin.z - this.player.position.z) * rightZ) /
+            Math.max(4, dist)
+        )
+      );
+      this.audio.playGunshot(evt.bot.weaponId, Math.max(0.12, 1 - dist / 70), pan, {
+        x: evt.origin.x,
+        y: evt.origin.y,
+        z: evt.origin.z
+      });
+      this.hud.pushRadarPing(evt.bot.position.x, evt.bot.position.z);
 
       if (evt.hitPlayer && this.localAlive) {
         this.localHealth = Math.max(0, this.localHealth - evt.damage);
         this.hud.flashDamage();
+        this.audio.playDamage();
         if (this.localHealth <= 0) {
           this.localAlive = false;
           this.localDeaths += 1;
@@ -1385,7 +1646,15 @@ export class Engine {
           evt.bot.kills += 1;
           evt.bot.score += 100;
           this.localRespawnAt = now + 3000;
-          this.hud.setBanner('ELIMINATED — RESPAWNING IN 3s');
+          const kDist = Math.round(
+            Math.hypot(
+              evt.bot.position.x - this.player.position.x,
+              evt.bot.position.z - this.player.position.z
+            )
+          );
+          this.hud.setBanner(
+            `ELIMINATED BY ${evt.bot.name} • ${WEAPONS[evt.bot.weaponId].shortName} (${kDist}m) — RESPAWNING IN 3s`
+          );
           this.syncCameraVisibility();
           this.hud.pushKillFeed({
             id: String(Math.random()),
@@ -1402,6 +1671,22 @@ export class Engine {
         }
       }
     }
+
+    // Award local Practice Badges on milestone kills without affecting online OC/XP anti-cheat
+    const existingBadges = this.store.prefs.practiceBadges ?? [];
+    const earned: string[] = [...existingBadges];
+    const awardBadge = (label: string) => {
+      if (!earned.includes(label)) {
+        earned.push(label);
+        this.store.updatePrefs({ practiceBadges: earned });
+        this.hud.setBanner(`PRACTICE BADGE UNLOCKED: ${label.toUpperCase()}`);
+        setTimeout(() => this.hud.setBanner(null), 2200);
+      }
+    };
+    if (this.localKills >= 1) awardBadge('First Blood');
+    if (this.localKills >= 10) awardBadge('Bot Slayer');
+    if (this.localKills >= 15 && this.localDeaths === 0) awardBadge('Flawless Operator');
+    if (this.lastPracticeDifficulty === 'elite' && this.localKills >= 10) awardBadge('Elite Hunter');
   }
 
   private updateMultiplayerTick(dt: number, now: number): void {
@@ -1499,7 +1784,27 @@ export class Engine {
         });
       }
     }
-    this.hud.renderMinimap(this.currentMap, this.player.yaw, this.localTeam, actors);
+    const spA = this.currentMap.spawns.alpha[0] ?? { x: -20, y: 0, z: 0 };
+    const spB = this.currentMap.spawns.bravo[0] ?? { x: 20, y: 0, z: 0 };
+    const isDom = this.appState === 'multiplayer' && this.latestSnapshot?.mode === 'domination';
+    const objectives = isDom
+      ? [
+          { label: 'A', position: { x: spA.x * 0.45, y: 0, z: spA.z * 0.45 }, color: '#d4a853' },
+          { label: 'B', position: { x: 0, y: 0, z: 0 }, color: '#d4a853' },
+          { label: 'C', position: { x: spB.x * 0.45, y: 0, z: spB.z * 0.45 }, color: '#d4a853' }
+        ]
+      : [
+          { label: 'A', position: spA, color: '#4fa8f5' },
+          { label: 'B', position: spB, color: '#e85848' }
+        ];
+    this.hud.renderMinimap(
+      this.currentMap,
+      this.player.yaw,
+      this.localTeam,
+      actors,
+      this.store.settings.accessibility.rotatingMinimap !== false,
+      objectives
+    );
 
     const entries: ScoreboardEntry[] = [];
     if (this.appState === 'practice') {

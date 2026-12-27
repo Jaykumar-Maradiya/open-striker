@@ -31,6 +31,8 @@ export interface SoldierRig {
   weaponMount: THREE.Group;
   currentWeaponId: WeaponId;
   mixer?: THREE.AnimationMixer;
+  gltfActions?: Partial<Record<AnimationState, THREE.AnimationAction>>;
+  activeGltfState?: AnimationState;
   animTime: number;
   animBlend: {
     speed: number;
@@ -44,6 +46,8 @@ export interface SoldierRig {
     prevRootX: number;
     prevRootZ: number;
     turnBank: number;
+    fwdDir: number;
+    strafeDir: number;
   };
   contactShadow?: THREE.Mesh;
   nameSprite?: THREE.Sprite;
@@ -821,13 +825,15 @@ export function createSoldierRig(
       prevRootYaw: 0,
       prevRootX: 0,
       prevRootZ: 0,
-      turnBank: 0
+      turnBank: 0,
+      fwdDir: 1,
+      strafeDir: 0
     },
     contactShadow,
     nameSprite
   };
 
-  // Optional Blender GLB / Mixamo loader hook
+  // Optional Blender GLB / Mixamo loader hook with state-based clip cross-fading
   if (cfg.modelUrl) {
     gltfLoader.load(
       cfg.modelUrl,
@@ -844,8 +850,30 @@ export function createSoldierRig(
         rightLeg.visible = false;
         root.add(model);
         if (gltf.animations.length > 0) {
-          rig.mixer = new THREE.AnimationMixer(model);
-          rig.mixer.clipAction(gltf.animations[0]).play();
+          const mixer = new THREE.AnimationMixer(model);
+          rig.mixer = mixer;
+          const actions: Partial<Record<AnimationState, THREE.AnimationAction>> = {};
+          const findClip = (names: string[]) =>
+            gltf.animations.find((clip) => names.some((n) => clip.name.toLowerCase().includes(n)));
+
+          const mapping: Array<[AnimationState, string[]]> = [
+            ['idle', ['idle', 'stand']],
+            ['walk', ['walk']],
+            ['sprint', ['sprint', 'run']],
+            ['crouch', ['crouch']],
+            ['prone', ['prone', 'crawl']],
+            ['jump', ['jump']],
+            ['dead', ['death', 'dead', 'die']],
+            ['victory', ['victory', 'win', 'cheer']]
+          ];
+          for (const [st, keys] of mapping) {
+            const clip = findClip(keys);
+            if (clip) actions[st] = mixer.clipAction(clip);
+          }
+          const fallbackAction = actions.idle ?? mixer.clipAction(gltf.animations[0]);
+          fallbackAction.play();
+          rig.gltfActions = actions;
+          rig.activeGltfState = 'idle';
         }
       },
       undefined,
@@ -875,6 +903,15 @@ export function updateSoldierAnimation(
   aiming: boolean
 ): void {
   if (rig.mixer) {
+    if (rig.gltfActions && rig.activeGltfState !== state) {
+      const nextAction = rig.gltfActions[state] ?? rig.gltfActions.idle;
+      const prevAction = rig.activeGltfState ? rig.gltfActions[rig.activeGltfState] : undefined;
+      if (nextAction && nextAction !== prevAction) {
+        nextAction.reset().fadeIn(0.18).play();
+        prevAction?.fadeOut(0.18);
+      }
+      rig.activeGltfState = state;
+    }
     rig.mixer.update(dt);
   }
 
@@ -884,25 +921,95 @@ export function updateSoldierAnimation(
 
   if (state === 'dead') {
     const k = smooth(10);
-    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, -Math.PI / 2, k);
-    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.25, k);
-    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.15, k);
-    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.2, k);
+    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, 0, k);
+    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.16, k);
+    rig.torso.position.z = THREE.MathUtils.lerp(rig.torso.position.z, 0, k);
+    rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, -Math.PI * 0.47, k);
+    rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, 0.12, k);
+    rig.torso.rotation.z = THREE.MathUtils.lerp(rig.torso.rotation.z, 0.18, k);
+
+    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, -0.22, k);
+    rig.head.rotation.y = THREE.MathUtils.lerp(rig.head.rotation.y, 0.28, k);
+    rig.head.rotation.z = THREE.MathUtils.lerp(rig.head.rotation.z, 0.15, k);
+
+    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0.35, k);
+    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.55, k);
+    rig.leftElbow.rotation.x = THREE.MathUtils.lerp(rig.leftElbow.rotation.x, 0.45, k);
+    rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 0.25, k);
+    rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, 0.42, k);
+    rig.rightElbow.rotation.x = THREE.MathUtils.lerp(rig.rightElbow.rotation.x, 0.38, k);
+
+    rig.leftLeg.position.y = THREE.MathUtils.lerp(rig.leftLeg.position.y, 0.15, k);
+    rig.rightLeg.position.y = THREE.MathUtils.lerp(rig.rightLeg.position.y, 0.15, k);
+    rig.leftLeg.position.z = THREE.MathUtils.lerp(rig.leftLeg.position.z, 0.04, k);
+    rig.rightLeg.position.z = THREE.MathUtils.lerp(rig.rightLeg.position.z, 0.04, k);
+    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, Math.PI * 0.46, k);
+    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, Math.PI * 0.48, k);
+    rig.leftLeg.rotation.z = THREE.MathUtils.lerp(rig.leftLeg.rotation.z, -0.18, k);
+    rig.rightLeg.rotation.z = THREE.MathUtils.lerp(rig.rightLeg.rotation.z, 0.14, k);
+    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.35, k);
+    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.18, k);
+    rig.leftAnkle.rotation.x = THREE.MathUtils.lerp(rig.leftAnkle.rotation.x, -0.35, k);
+    rig.rightAnkle.rotation.x = THREE.MathUtils.lerp(rig.rightAnkle.rotation.x, -0.42, k);
+    rig.leftAnkle.rotation.z = THREE.MathUtils.lerp(rig.leftAnkle.rotation.z, 0, k);
+    rig.rightAnkle.rotation.z = THREE.MathUtils.lerp(rig.rightAnkle.rotation.z, 0, k);
     return;
   }
 
   if (state === 'prone') {
-    const k = smooth(10);
-    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, -Math.PI * 0.42, k);
-    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.34, k);
-    rig.torso.rotation.set(0, 0, 0);
-    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, 0.75 + pitch * 0.3, k);
-    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.1, k);
-    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.1, k);
+    const k = smooth(11);
+    const dx = rig.root.position.x - blend.prevRootX;
+    const dz = rig.root.position.z - blend.prevRootZ;
+    blend.prevRootX = rig.root.position.x;
+    blend.prevRootZ = rig.root.position.z;
+    const crawlSpeed = Math.hypot(dx, dz) / safeDt;
+    const crawlFactor = THREE.MathUtils.clamp(crawlSpeed / 2.2, 0, 1);
+    if (crawlFactor > 0.05) {
+      rig.animTime += safeDt * (4.5 * crawlFactor);
+    }
+    const crawlWave = Math.sin(rig.animTime) * 0.18 * crawlFactor;
+
+    rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, 0, k);
+    rig.torso.position.y = THREE.MathUtils.lerp(rig.torso.position.y, 0.17, k);
+    rig.torso.position.z = THREE.MathUtils.lerp(rig.torso.position.z, 0.06, k);
+    rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, -Math.PI * 0.44, k);
+    rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, crawlWave * 0.35, k);
+    rig.torso.rotation.z = THREE.MathUtils.lerp(rig.torso.rotation.z, crawlWave * 0.2, k);
+
+    rig.head.rotation.x = THREE.MathUtils.lerp(rig.head.rotation.x, Math.PI * 0.36 + pitch * 0.35, k);
+    rig.head.rotation.y = THREE.MathUtils.lerp(rig.head.rotation.y, -crawlWave * 0.25, k);
+    rig.head.rotation.z = THREE.MathUtils.lerp(rig.head.rotation.z, 0, k);
+
+    // Elbows planted forward supporting weapon / crawling
+    rig.leftArm.rotation.x = THREE.MathUtils.lerp(rig.leftArm.rotation.x, 0.58 + pitch * 0.25 + crawlWave, k);
+    rig.leftArm.rotation.z = THREE.MathUtils.lerp(rig.leftArm.rotation.z, -0.22, k);
+    rig.leftElbow.rotation.x = THREE.MathUtils.lerp(rig.leftElbow.rotation.x, 1.05, k);
+    rig.rightArm.rotation.x = THREE.MathUtils.lerp(rig.rightArm.rotation.x, 0.62 + pitch * 0.25 - crawlWave, k);
+    rig.rightArm.rotation.z = THREE.MathUtils.lerp(rig.rightArm.rotation.z, 0.14, k);
+    rig.rightElbow.rotation.x = THREE.MathUtils.lerp(rig.rightElbow.rotation.x, 1.0, k);
+
+    // Legs extended behind with natural hip splay, slight knee bend, and pointed boots
+    rig.leftLeg.position.y = THREE.MathUtils.lerp(rig.leftLeg.position.y, 0.16, k);
+    rig.rightLeg.position.y = THREE.MathUtils.lerp(rig.rightLeg.position.y, 0.16, k);
+    rig.leftLeg.position.z = THREE.MathUtils.lerp(rig.leftLeg.position.z, 0.08, k);
+    rig.rightLeg.position.z = THREE.MathUtils.lerp(rig.rightLeg.position.z, 0.08, k);
+    rig.leftLeg.rotation.x = THREE.MathUtils.lerp(rig.leftLeg.rotation.x, Math.PI * 0.47 - crawlWave * 0.35, k);
+    rig.rightLeg.rotation.x = THREE.MathUtils.lerp(rig.rightLeg.rotation.x, Math.PI * 0.47 + crawlWave * 0.35, k);
+    rig.leftLeg.rotation.z = THREE.MathUtils.lerp(rig.leftLeg.rotation.z, -0.09, k);
+    rig.rightLeg.rotation.z = THREE.MathUtils.lerp(rig.rightLeg.rotation.z, 0.09, k);
+    rig.leftKnee.rotation.x = THREE.MathUtils.lerp(rig.leftKnee.rotation.x, -0.16 - Math.max(0, crawlWave) * 0.6, k);
+    rig.rightKnee.rotation.x = THREE.MathUtils.lerp(rig.rightKnee.rotation.x, -0.22 - Math.max(0, -crawlWave) * 0.6, k);
+    rig.leftAnkle.rotation.x = THREE.MathUtils.lerp(rig.leftAnkle.rotation.x, -0.45, k);
+    rig.rightAnkle.rotation.x = THREE.MathUtils.lerp(rig.rightAnkle.rotation.x, -0.45, k);
+    rig.leftAnkle.rotation.z = THREE.MathUtils.lerp(rig.leftAnkle.rotation.z, 0, k);
+    rig.rightAnkle.rotation.z = THREE.MathUtils.lerp(rig.rightAnkle.rotation.z, 0, k);
     return;
   }
 
   rig.root.rotation.x = THREE.MathUtils.lerp(rig.root.rotation.x, 0, smooth(12));
+  rig.torso.position.z = THREE.MathUtils.lerp(rig.torso.position.z, 0, smooth(12));
+  rig.leftLeg.position.z = THREE.MathUtils.lerp(rig.leftLeg.position.z, 0, smooth(12));
+  rig.rightLeg.position.z = THREE.MathUtils.lerp(rig.rightLeg.position.z, 0, smooth(12));
 
   if (state === 'victory') {
     const k = smooth(10);
@@ -955,25 +1062,47 @@ export function updateSoldierAnimation(
   const targetTurnBank = THREE.MathUtils.clamp(yawDelta / safeDt, -6, 6) * 0.022 * blend.speed;
   blend.turnBank = THREE.MathUtils.lerp(blend.turnBank, targetTurnBank, smooth(8));
 
-  // World-speed synchronization to prevent foot sliding on both local and remote characters
+  // World-speed & directional velocity dot-product synchronization (forward/backward/strafe-left/strafe-right)
   const dx = rig.root.position.x - blend.prevRootX;
   const dz = rig.root.position.z - blend.prevRootZ;
   blend.prevRootX = rig.root.position.x;
   blend.prevRootZ = rig.root.position.z;
-  const worldHorizSpeed = Math.hypot(dx, dz) / safeDt;
+  const horizDist = Math.hypot(dx, dz);
+  const worldHorizSpeed = horizDist / safeDt;
   const isStationaryPreview = worldHorizSpeed < 0.05;
 
-  // Advance gait phase smoothly proportional to blended movement speed
+  if (horizDist > 0.001) {
+    const fwdX = -Math.sin(rig.root.rotation.y);
+    const fwdZ = -Math.cos(rig.root.rotation.y);
+    const rightX = Math.cos(rig.root.rotation.y);
+    const rightZ = -Math.sin(rig.root.rotation.y);
+    const fwdDot = (dx * fwdX + dz * fwdZ) / horizDist;
+    const rightDot = (dx * rightX + dz * rightZ) / horizDist;
+    const kDir = smooth(12);
+    blend.fwdDir = THREE.MathUtils.lerp(blend.fwdDir, fwdDot, kDir);
+    blend.strafeDir = THREE.MathUtils.lerp(blend.strafeDir, rightDot, kDir);
+  } else {
+    const kReset = smooth(8);
+    blend.fwdDir = THREE.MathUtils.lerp(blend.fwdDir, 1, kReset);
+    blend.strafeDir = THREE.MathUtils.lerp(blend.strafeDir, 0, kReset);
+  }
+
+  const dirSign = blend.fwdDir < -0.25 ? -1 : 1;
+  const absStrafe = Math.abs(blend.strafeDir);
+  const sagittalScale = THREE.MathUtils.clamp(Math.abs(blend.fwdDir) + 0.25 * (1 - absStrafe), 0.22, 1.0);
+
+  // Advance gait phase smoothly proportional to blended movement speed & direction
   const baseRate = THREE.MathUtils.lerp(1.6, THREE.MathUtils.lerp(7.6, 11.4, blend.sprint), blend.speed);
   const speedSyncedRate = isStationaryPreview
     ? baseRate
     : THREE.MathUtils.clamp(worldHorizSpeed * 1.45, 5.2, 13.5);
-  const cycleRate = THREE.MathUtils.lerp(baseRate, speedSyncedRate, blend.speed);
+  const cycleRate = THREE.MathUtils.lerp(baseRate, speedSyncedRate, blend.speed) * dirSign;
   rig.animTime += safeDt * cycleRate;
 
   const phaseL = rig.animTime;
   const phaseR = rig.animTime + Math.PI;
-  const strideAmp = THREE.MathUtils.lerp(0.0, THREE.MathUtils.lerp(0.48, 0.84, blend.sprint), blend.speed);
+  const strideAmp =
+    THREE.MathUtils.lerp(0.0, THREE.MathUtils.lerp(0.48, 0.84, blend.sprint), blend.speed) * sagittalScale;
 
   // Helper to compute realistic human leg kinematics (hip, knee bend, ankle push-off/heel-strike)
   const computeLegPose = (ph: number) => {
@@ -987,12 +1116,17 @@ export function updateSoldierAnimation(
     const kneeBend =
       -(0.08 * blend.speed + (swingLift * (0.68 + 0.52 * blend.sprint) + stanceFlex) * blend.speed);
     // Ankle dorsiflexion on heel strike, plantarflexion on toe-off
-    const ankleX = (-c * 0.24 + s * 0.14) * blend.speed;
+    const ankleX = (-c * 0.24 + s * 0.14) * blend.speed * sagittalScale;
     return { hipX, kneeBend, ankleX };
   };
 
   const legL = computeLegPose(phaseL);
   const legR = computeLegPose(phaseR);
+
+  // Lateral strafe leg abduction/adduction & ankle counter-roll
+  const strafeSwingL = Math.sin(phaseL) * 0.42 * blend.speed * blend.strafeDir;
+  const strafeSwingR = Math.sin(phaseR) * 0.42 * blend.speed * blend.strafeDir;
+  const strafeStanceOut = 0.06 * absStrafe * blend.speed;
 
   // Blend in jump & crouch leg postures
   const jumpHipL = 0.48;
@@ -1012,6 +1146,16 @@ export function updateSoldierAnimation(
   rig.rightLeg.rotation.x = THREE.MathUtils.lerp(
     rig.rightLeg.rotation.x,
     THREE.MathUtils.lerp(legR.hipX + crouchHip, jumpHipR, blend.jump),
+    kPose
+  );
+  rig.leftLeg.rotation.z = THREE.MathUtils.lerp(
+    rig.leftLeg.rotation.z,
+    THREE.MathUtils.lerp(strafeSwingL - strafeStanceOut, -0.05, blend.jump),
+    kPose
+  );
+  rig.rightLeg.rotation.z = THREE.MathUtils.lerp(
+    rig.rightLeg.rotation.z,
+    THREE.MathUtils.lerp(strafeSwingR + strafeStanceOut, 0.05, blend.jump),
     kPose
   );
   rig.leftKnee.rotation.x = THREE.MathUtils.lerp(
@@ -1034,6 +1178,16 @@ export function updateSoldierAnimation(
     THREE.MathUtils.lerp(legR.ankleX + 0.35 * blend.crouch, -0.15, blend.jump),
     kPose
   );
+  rig.leftAnkle.rotation.z = THREE.MathUtils.lerp(
+    rig.leftAnkle.rotation.z,
+    THREE.MathUtils.lerp(-strafeSwingL * 0.35, 0, blend.jump),
+    kPose
+  );
+  rig.rightAnkle.rotation.z = THREE.MathUtils.lerp(
+    rig.rightAnkle.rotation.z,
+    THREE.MathUtils.lerp(-strafeSwingR * 0.35, 0, blend.jump),
+    kPose
+  );
 
   // Double-frequency vertical body bounce + hip drop + landing compression
   const idleBreath = Math.sin(rig.animTime * 1.1) * 0.01 * (1 - blend.speed);
@@ -1054,10 +1208,16 @@ export function updateSoldierAnimation(
     (rig.contactShadow.material as THREE.MeshBasicMaterial).opacity = 0.72 * (1 - blend.jump * 0.55);
   }
 
-  // Natural forward lean, subtle counter-rotation (spine twist), and weight-shift sway
-  const forwardLean = -(0.04 * blend.speed + 0.14 * blend.sprint + 0.16 * blend.crouch);
-  const spineTwist = Math.sin(rig.animTime) * 0.09 * blend.speed * (1 - 0.55 * blend.aim);
-  const weightSway = Math.cos(rig.animTime) * 0.032 * blend.speed + blend.turnBank;
+  // Natural forward lean (reduced when backpedaling), subtle counter-rotation (spine twist), and strafe/turn bank
+  const baseForwardLean = -(0.04 * blend.speed + 0.14 * blend.sprint + 0.16 * blend.crouch);
+  const forwardLean = THREE.MathUtils.lerp(
+    0.04 * blend.speed,
+    baseForwardLean,
+    THREE.MathUtils.clamp((blend.fwdDir + 1) * 0.5, 0, 1)
+  );
+  const spineTwist = Math.sin(rig.animTime) * 0.09 * blend.speed * (1 - 0.55 * blend.aim) * sagittalScale;
+  const weightSway =
+    Math.cos(rig.animTime) * 0.032 * blend.speed - blend.strafeDir * 0.075 * blend.speed + blend.turnBank;
   rig.torso.rotation.x = THREE.MathUtils.lerp(rig.torso.rotation.x, forwardLean, kPose);
   rig.torso.rotation.y = THREE.MathUtils.lerp(rig.torso.rotation.y, spineTwist, kPose);
   rig.torso.rotation.z = THREE.MathUtils.lerp(rig.torso.rotation.z, weightSway, kPose);
