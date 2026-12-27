@@ -1196,7 +1196,7 @@ export class SettingsPanel {
     });
     root.querySelector('#btn-fullscreen')?.addEventListener('click', () => {
       if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen?.().catch(() => {});
+        document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
       } else {
         document.exitFullscreen?.().catch(() => {});
       }

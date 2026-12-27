@@ -205,7 +205,7 @@ export class UIManager {
 
   private toggleFullscreen(): void {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen?.().catch(() => {});
+      document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).catch(() => {});
     } else {
       document.exitFullscreen?.().catch(() => {});
     }

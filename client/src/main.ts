@@ -34,7 +34,7 @@ document.addEventListener('fullscreenchange', () => {
 document.getElementById('btn-force-landscape')?.addEventListener('click', async () => {
   try {
     if (!document.fullscreenElement) {
-      await document.documentElement.requestFullscreen?.();
+      await document.documentElement.requestFullscreen?.({ navigationUI: 'hide' });
     }
   } catch {
     // ignore fullscreen denial
